@@ -39,7 +39,7 @@ results/                    # small CSV/JSON/TeX result files exported from the 
 The test set contains only **new** target words: 40 new Swedish words plus five other languages. The 10 released Swedish words are development words.
 
 Part V does three things:
-- **Diagnostics.** It checks why the development leaderboard scored our dry-run at 0.27 against 0.43 locally: `sentence_id` matching against the raw files, label agreement, and the metric lines of the official `evaluation.py` if it is attached.
+- **Diagnostics.** It checks why the development leaderboard scored our dry-run at 0.27 against 0.43 locally. It scores the submitted ZIP with a replica of the [official scorer](https://github.com/ChangeIsKey/semeval2027-task3/blob/main/evaluation.py) (per-word `f1_score(average='macro')`, mean over words, then mean over the languages submitted) and compares IDs and labels with the raw files.
 - **ID-safe writer.** It writes submissions that copy every `sentence_id` verbatim from `usages.jsonl`.
 - **Zero-shot scorers.** It adds two models that were never trained on these words: a multilingual NLI model (`MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7`) and a cross-lingual reranker (`BAAI/bge-reranker-v2-m3`). Their scores are combined with Part IV's XLM-R probabilities in a stacker that is cross-fitted over held-out words.
 
@@ -151,7 +151,7 @@ print(f"P(usage expresses the hypothesized sense) = {p:.3f}")
 - **Part II metric:** model selection and the LOWO evaluation used positive-class F1. They now use the official per-word macro F1, like the other parts.
 - **Removed hard-coded numbers** from an earlier run (0.4724 / 0.4843).
 - **Released model kept:** the final XLM-R checkpoint is now exported to `xlmr_final/` (with `semeval_release_info.json`) instead of being deleted.
-- **Exact `sentence_id`s:** all JSONL files are read with the `json` module. `pd.read_json` turned string IDs such as `"0012"` into numbers, which can stop submissions from matching the gold file. Part V's writer copies IDs verbatim from `usages.jsonl`.
+- **Exact `sentence_id`s (safety measure):** all JSONL files are now read with the `json` module. `pd.read_json` can turn string IDs such as `"0012"` into numbers, and the official scorer rejects a submission with any unknown or missing ID. Part V's writer copies IDs verbatim from `usages.jsonl`.
 - **Housekeeping:**
   - added the missing `FileLink` import;
   - removed a duplicate section header;
