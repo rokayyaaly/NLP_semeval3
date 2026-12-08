@@ -1,0 +1,35 @@
+# data (SemEval licence: do not redistribute)
+data/
+*.jsonl
+
+# run outputs / checkpoints
+member*_outputs/
+kaggle_outputs/
+xlmr_final/
+checkpoints/
+runs/
+*.safetensors
+*.bin
+*.pt
+*.npz
+experiment_outputs.zip
+results_backup.zip
+xlmr_final.zip
+
+# original paper archive (sources are in paper/)
+Nlp.zip
+
+# LaTeX build
+*.aux
+*.log
+*.bbl
+*.blg
+*.out
+*.synctex.gz
+
+# Python / Jupyter
+__pycache__/
+.ipynb_checkpoints/
+.venv/
+venv/
+.env

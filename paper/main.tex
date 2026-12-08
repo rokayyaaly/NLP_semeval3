@@ -1,0 +1,255 @@
+\documentclass[11pt]{article}
+
+% ---- Template: ACL / SemEval style. Upload acl.sty and acl_natbib.bst to the project. ----
+\usepackage[final]{acl}
+
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+\usepackage{inconsolata}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{orcidlink}
+\usepackage{enumitem}
+
+\newcommand{\metric}{\textsc{F1}\textsubscript{word}}
+\setlength{\bibsep}{0pt}
+
+\title{Squid at SemEval-2027 Task 3: \\ Hypothesis-Driven Change Detection with Temporal Modeling and Optimization}
+
+\author{
+  Rokayya Aly\textsuperscript{1*}\orcidlink{0009-0001-6002-283X},
+  Lobna Khalifa\textsuperscript{1}\orcidlink{0009-0001-8175-5397},
+  Sherifa Helmy\textsuperscript{1}\orcidlink{0009-0002-5421-9924}, and
+  Jowayria Hamdy\textsuperscript{1}\orcidlink{0009-0007-9865-7228} \\[4pt]
+  \textsuperscript{1}Department of Computing and Information Systems, \\
+  Faculty of Computers and Data Science, Alexandria University, Alexandria, Egypt \\
+  \textsuperscript{*}Correspondence: \texttt{cds.RokaiaAli24180@alexu.edu.eg}
+}
+
+\begin{document}
+\maketitle
+
+%====================================================================
+\begin{abstract}
+We describe Squid's system for SemEval-2027 Task 3, Subtask~2 (hypothesis-driven change detection): given a word, a dated usage sentence with a marked target and a sense definition, predict whether the usage expresses the hypothesized sense. The score is the mean per-word positive-class F1 over six languages, and the core challenge is generalizing to \emph{unseen} target words. We fine-tune \texttt{xlm-roberta-base} on a marked ``word : sentence $\Vert$ definition'' input and study temporal inputs, imbalance correction, and a cross-fitted optimization pipeline (seed averaging, a semantic+temporal stacker, threshold tuning).
+
+Under word-grouped cross-validation the base model reaches only 0.164 \metric{}, far below the all-positive baseline (0.472), and a random split overestimates F1 by more than 0.4. Per-word AUC stays near chance (0.48--0.51). Word-class weighting is the only single change that clearly helps (0.220); temporal inputs do not. The full pipeline reaches 0.480: +0.334 over the base model (95\% CI [0.153, 0.543]) but only +0.008 over the all-positive baseline (CI [0.000, 0.020]). We regard unseen-word generalization as largely unsolved by our system.
+\end{abstract}
+
+%====================================================================
+\section{Introduction}
+
+Lexical semantic change detection asks how word meanings shift over time. SemEval-2027 Task~3 frames it as hypothesis-driven: given a candidate sense (a definition), a system decides for each dated usage whether that sense is present \citep{organizers2026}. Similarity-based and bag-of-words baselines struggle because the decision depends on the interaction between a short definition and a context, and because models must transfer to words never seen in training.
+
+We participated in Subtask~2 (six languages, ten time periods each). A system must avoid (i) memorizing word-specific label priors, (ii) being misled by skewed label ratios in the per-word F1, and (iii) over-optimistic model selection when validation words also occur in training. Our hypothesis is that a multilingual cross-encoder evaluated strictly on held-out words can be improved by (a) injecting publication time and (b) optimizing the decision rule on out-of-fold predictions.
+
+\paragraph{Contributions.}
+\begin{itemize}[leftmargin=*,itemsep=0pt,topsep=2pt]
+  \item We cast Subtask~2 as marked-target sentence--definition classification and show why random-split validation and word-specific temporal priors fail on unseen words.
+  \item We combine \texttt{xlm-roberta-base}, controlled temporal and imbalance variants, and a cross-fitted pipeline (seed averaging, stacking, thresholding).
+  \item We evaluate with the official-style metric, per-word AUC and error diagnostics, and report honestly that the final system barely exceeds the all-positive baseline.
+\end{itemize}
+
+%====================================================================
+\section{Background and Related Work}
+
+\paragraph{Task formulation and data lineage.}
+Lexical semantic change has been studied as a shared task before \citep{schlechtweg2020}. Subtask~2 provides, per language, a definitions file, dated usages with target offsets, and binary labels linking each usage to a hypothesized sense \citep{organizers2026}.
+
+\paragraph{Modeling paradigms and objectives.}
+Classical systems use TF-IDF with linear classifiers; later work uses contextual or sentence embeddings and fine-tuned multilingual encoders such as XLM-R \citep{conneau2020}. Language-agnostic sentence encoders \citep{feng2022labse} and multilingual embeddings \citep{wang2022e5} give frozen representations whose similarity to a definition can serve as a feature, but they ignore token-level sentence--definition interaction. Class-weighted losses and oversampling are standard remedies for label imbalance; we study them under a per-word metric and tune thresholds only by cross-fitting.
+
+%====================================================================
+\section{Task and Data}
+
+Each instance has a word $w$, a sentence $s$ with a marked target, a definition $d$, a date $t$ and a label $y \in \{0,1\}$. Systems are ranked by \metric{}, the mean over words of the positive-class F1; we also report per-word ROC-AUC. Only Swedish is labelled in the released training data: 1,983 usages of 10 words (705 positive, 35.6\%), so a language-level aggregation coincides with the per-word mean. Our random split P1 has 1,586 training and 397 validation usages. There are no missing labels, definitions or invalid spans; years span 1880--2023 and map to ten period indices, and each word has one definition. The all-positive baseline scores 0.472.
+
+%====================================================================
+\section{System Description}
+
+\subsection{Backbone Encoder and Input}
+We build on \texttt{xlm-roberta-base} \citep{conneau2020,wolf2020} with a maximum length of 256 tokens. The input is the pair (\texttt{word : sentence}, \texttt{definition}) with \texttt{<TGT>} and \texttt{</TGT>} around the target, and sentences are cropped to a 300-character window. Inputs average 84 tokens (95th percentile 141, maximum 196), so nothing is truncated. A standard two-class sequence-classification head gives logits $\ell = f_\theta(x)$ and softmax probabilities.
+
+\subsection{Experimental Ladder}
+Every variant changes one factor relative to the base model V0 and shares the same folds: V1 adds the publication year as text, V2 a period special token, V3 a class-weighted loss, V4 within-word class-balanced weights ($\mathcal{L}=\sum_i \omega_i\,\mathcal{L}_{\text{CE}}(\ell_i,y_i)$), V5 training-only minority oversampling, and V6 language-balanced weights (skipped, as only one language is labelled). V7 combines year text with V4 (the best temporal and imbalance components). Variants are ranked by \metric{} on out-of-fold predictions.
+
+\subsection{Inference}
+\textbf{Standard:} one pass with threshold 0.5. \textbf{Final system:} V4 probabilities are averaged over two training seeds, passed to a semantic+temporal stacker, and thresholded globally (cross-fitted threshold 0.15 in every fold; 0.125 when refit on all out-of-fold predictions). Variant ensembling (0.153) and label-free temporal smoothing (strength zero in all folds) did not help and are excluded. All learned post-processing is cross-fitted over word groups.
+
+%====================================================================
+\section{Experimental Setup}
+
+\paragraph{Protocols.}
+\textbf{P1} is a random stratified 80/20 split shared by the team; validation words also occur in training, so it is optimistic. \textbf{P2} is a word-grouped 5-fold cross-validation (two held-out words per fold, fold seed 42): whole words are held out and every row gets an out-of-fold prediction. All decisions use P2.
+
+\paragraph{Optimization.}
+AdamW \citep{loshchilov2019,kingma2015}, batch size 16, weight decay 0.01, warmup ratio 0.1, learning rate $2\times10^{-5}$, 8 epochs. These values were chosen on P1 by a staged search (input format, learning rate and batch size, length and epochs) and reused for all P2 runs. Seeds are 42, 43 for P2 and 42--44 for P1. We use PyTorch \citep{paszke2019}, Transformers \citep{wolf2020} and scikit-learn \citep{pedregosa2011} on one Kaggle T4 GPU: a P2 fold run takes 2.8--3.3 minutes (3.3--4.2 with oversampling) and the whole pipeline about 6.8 hours.
+
+\paragraph{Baselines and metrics.}
+We compare with an all-positive and a per-word majority baseline, V0, TF-IDF with linear models, and frozen-embedding classifiers (LaBSE, mE5; Appendix~\ref{app:baselines}). Besides \metric{} we report per-word AUC, the P1--P2 gap, the within-word year--label association, temporal-only classifiers and paired word-bootstrap confidence intervals.
+
+%====================================================================
+\begin{table}[t]
+\centering\small
+\begin{tabular}{lccccc}
+\hline
+\textbf{Run} & \textbf{s42} & \textbf{s43} & \textbf{P2} & \textbf{AUC} & \textbf{P1} \\
+\hline
+All-1 (pool) & -- & -- & 0.472 & -- & 0.472 \\
+\hline
+V0 base & 0.147 & 0.181 & 0.164 & 0.504 & 0.600 \\
+V1 year text & 0.177 & 0.154 & 0.165 & 0.513 & 0.617 \\
+V2 period token & 0.127 & 0.201 & 0.164 & 0.494 & 0.627 \\
+V3 class weight & 0.178 & 0.137 & 0.157 & 0.496 & 0.593 \\
+V4 word-class w. & 0.224 & 0.217 & 0.220 & 0.484 & 0.634 \\
+V5 oversampling & 0.184 & 0.145 & 0.164 & 0.488 & 0.604 \\
+V7 year + V4 & 0.182 & 0.167 & 0.174 & 0.476 & 0.410 \\
+\hline
+Full pipeline & -- & -- & 0.480 & 0.536 & -- \\
+\hline
+\end{tabular}
+\caption{\metric{} of single models at threshold 0.5 under the word-grouped protocol (P2; seeds s42, s43 and mean), mean per-word AUC, and \metric{} on the random split (P1). The full pipeline is cross-fitted (threshold 0.15). The P1 value of V7 is an outlier that we did not investigate.}
+\label{tab:main}
+\end{table}
+
+\begin{table}[t]
+\centering\small
+\begin{tabular}{lcc}
+\hline
+\textbf{Stage} & \textbf{\metric{}} & \textbf{AUC} \\
+\hline
+S2 V4, single seed & 0.224 & 0.483 \\
+S3 V4, seed average & 0.227 & 0.497 \\
+S4 all-variant ensemble & 0.153 & 0.501 \\
+S5 S3 + temporal smoothing & 0.227 & 0.497 \\
+S6 S3 + global threshold & 0.300 & 0.497 \\
+S8 stacker (semantic+temporal) & 0.074 & 0.536 \\
+S9 stacker + global threshold & 0.480 & 0.536 \\
+\hline
+\end{tabular}
+\caption{Optimization pipeline on out-of-fold predictions; every learned step is cross-fitted over held-out words. Smoothing strength was zero in all folds; thresholds are 0.05 (S6) and 0.15 (S9). S9 is the final system.}
+\label{tab:pipeline}
+\end{table}
+
+\begin{table*}[t]
+\centering\footnotesize
+\begin{tabular}{lrcccccrr}
+\hline
+\textbf{Word} & \textbf{$n$} & \textbf{Pos.\ rate} & \textbf{\metric{}} & \textbf{All-1} & \textbf{AUC} & \textbf{FP} & \textbf{FN} \\
+\hline
+\textit{herre} & 283 & 0.071 & 0.132 & 0.132 & 0.716 & 263 & 0 \\
+\textit{fröken} & 174 & 0.057 & 0.146 & 0.109 & 0.424 & 117 & 0 \\
+\textit{suga} & 129 & 0.186 & 0.314 & 0.314 & 0.508 & 105 & 0 \\
+\textit{motiv} & 291 & 0.182 & 0.354 & 0.308 & 0.648 & 161 & 7 \\
+\textit{kvinna} & 290 & 0.228 & 0.371 & 0.371 & 0.412 & 224 & 0 \\
+\textit{skär} & 98 & 0.276 & 0.432 & 0.432 & 0.514 & 71 & 0 \\
+\textit{dumpa} & 145 & 0.310 & 0.474 & 0.474 & 0.365 & 100 & 0 \\
+\textit{förort} & 150 & 0.493 & 0.661 & 0.661 & 0.496 & 76 & 0 \\
+\textit{fru} & 274 & 0.894 & 0.944 & 0.944 & 0.760 & 29 & 0 \\
+\textit{exportera} & 149 & 0.946 & 0.972 & 0.972 & 0.518 & 8 & 0 \\
+\hline
+All words & 1,983 & 0.356 & 0.480 & 0.472 & 0.536 & 1,154 & 7 \\
+\hline
+\end{tabular}
+\caption{Per-word results of the final system on held-out words (P2, out-of-fold), hardest first. All-1 is the F1 of predicting every usage positive; FP/FN are false positives/negatives. The last row gives pooled counts and per-word means.}
+\label{tab:perword}
+\end{table*}
+
+%====================================================================
+\section{Results}
+
+\subsection{Main Results}
+Table~\ref{tab:main} reports performance under the word-grouped protocol. Three findings emerge.
+
+\paragraph{Finding 1: unseen words are the bottleneck.}
+Under P2 the base model V0 reaches only 0.164 \metric{} (0.147 and 0.181 per seed), far below the all-positive baseline of 0.472, with a mean per-word AUC of 0.504, i.e.\ chance. All single models lie between 0.476 and 0.513 AUC, so none ranks usages of unseen words better than chance. Word-class weighting (V4) is the only single change that exceeds seed noise: 0.220 (standard deviation 0.003), above V0 on both seeds (+0.057 on average). Its AUC (0.484) is no better, so the gain reflects a shifted decision boundary, not better ranking.
+
+\paragraph{Finding 2: temporal inputs do not help.}
+V1 and V2 score 0.165 and 0.164 versus 0.164 for V0 (AUC 0.513 and 0.494 versus 0.504), and each beats V0 on only one of two seeds (V1: +0.030, $-$0.027; V2: $-$0.019, +0.021), within V0's seed spread. The year is informative but word-specific: within a word, the year alone has a mean $|\mathrm{AUC}-0.5|$ of 0.136, yet its direction differs between words (correlation $\rho$ from $-0.31$ to $+0.26$). A word-agnostic time signal therefore has little to learn, and adding the year to V4 lowers \metric{} from 0.220 to 0.174 (V7). A text-free temporal classifier reaches 0.332 on unseen words, and 0.401 even on seen words with a word-specific period prior, both below all-positive. On P1 the temporal variants are slightly above V0 (0.617 and 0.627 versus 0.600), consistent with word-specific time priors learnable on seen words.
+
+\paragraph{Finding 3: optimization raises F1 through the threshold.}
+Seed averaging adds little (V4: 0.224 to 0.227), the all-variant ensemble (0.153) is worse than V4 alone, and smoothing has no effect (Table~\ref{tab:pipeline}). A global threshold alone lifts V4 to 0.300 (cross-fitted threshold 0.05) without changing AUC (0.497). The stacker raises AUC to 0.536, our best, but gives only 0.074 at threshold 0.5; with a cross-fitted threshold of 0.15 it reaches 0.480. This improves over V0 by +0.334 (paired word-bootstrap 95\% CI [0.153, 0.543], 9 of 10 words) but exceeds the all-positive baseline by only +0.008 (CI [0.000, 0.020], 2 of 10 words: \textit{fröken}, \textit{motiv}). Per-word F1 correlates 0.99 with the word's positive rate but only 0.20 with its AUC, and a random split overestimates F1 by 0.41--0.46 for six of seven variants (Table~\ref{tab:main}).
+
+\subsection{Fine-Grained Breakdown}
+Table~\ref{tab:perword} shows that the final system predicts ``positive'' for almost every usage: false positives equal the number of negatives for eight of ten words, and the only false negatives (7) occur for \textit{motiv}. It therefore ties the all-positive baseline on eight words, and its +0.008 gain comes entirely from \textit{fröken} (0.146 versus 0.109) and \textit{motiv} (0.354 versus 0.308). \metric{} is governed by each word's positive rate: lowest for \textit{herre} (7\% positive, 0.132) and \textit{fröken} (6\%, 0.146), highest for \textit{exportera} (95\%, 0.972) and \textit{fru} (89\%, 0.944). AUC is below chance for \textit{dumpa}, \textit{kvinna} and \textit{fröken} (0.365--0.424), but \textit{fru} (0.760), \textit{herre} (0.716) and \textit{motiv} (0.648) show a ranking signal that the low threshold does not exploit.
+
+\subsection{Additional Analysis}
+\paragraph{Frozen embeddings.}
+On P1, a Linear SVM on frozen LaBSE target-token embeddings reaches 0.697 \metric{}, above mE5-large sentence--definition interaction features with an MLP (0.639) and cosine-similarity features (0.523). Under leave-one-word-out validation, however, LaBSE target-token performance collapses to 0.223 and all twelve frozen-embedding configurations score between 0.166 and 0.316, below the all-positive reference (0.472), so target-only representations rely on word-specific label priors. Usage--definition cosine similarity reaches a per-word AUC of only 0.56--0.59.
+
+\paragraph{XLM-R input formats.}
+In 3-seed P1 ablations (5 epochs, last-epoch \metric{}), most input-format effects are smaller than seed noise (0.05--0.07 across seeds). With the definition, special target markers (0.541) are +0.015 above no marker, 0.012 below text delimiters, and sentence-first is +0.008 above definition-first. Omitting the definition scores highest on P1 (0.617), which we attribute to memorizing per-word sense priors (not evaluated under P2); we keep the definition because the label is defined relative to it.
+
+%====================================================================
+\section{Analysis and Discussion}
+
+\paragraph{Qualitative error patterns.}
+The most confident errors show word-level rather than usage-level decisions. All six most confident false positives are 1912--1914 usages of \textit{herre} (e.g.\ \textit{herrarna}) predicted at $p=0.88$ although the sense hypothesis (a man of high social standing) does not hold, since many simply mean ``men''. All six most confident false negatives are 2019--2023 usages of \textit{motiv} predicted at $p\approx0.14$ although the artistic-subject sense is present. Near-constant probabilities within each group indicate a strong word and period prior.
+
+\paragraph{Metric trade-offs.}
+F1 gains come mainly from the threshold, not from ranking: 0.05 lifts V4 from 0.227 to 0.300 and 0.15 with the stacker reaches 0.480. Such low thresholds trade precision for recall and push predictions toward the all-positive solution, which explains why the pipeline lands within 0.01 of that baseline.
+
+%====================================================================
+\section{Conclusion}
+
+We presented Squid's system for SemEval-2027 Task~3, Subtask~2. Generalizing to unseen words is the main difficulty: under word-grouped validation the base model reaches 0.164 \metric{}, word-class weighting helps (0.220), temporal inputs do not, AUC stays near chance for single models (best 0.536 with the stacker), and the full pipeline reaches 0.480, only 0.008 above the all-positive baseline. Future work will explore objectives that contrast senses across words, more labelled languages, and the official test data due in January 2027.
+
+%====================================================================
+\section*{Limitations}
+
+Variant and pipeline selection use the same out-of-fold predictions, so headline numbers are mildly optimistic. Only 10 Swedish words are labelled (two held-out words per fold, two training seeds), so confidence intervals are wide. The metric aggregation must be confirmed against the official scorer. We report no official test result (evaluation data is released in January 2027), and the margin over the all-positive baseline has a confidence interval touching zero. Larger backbones were not explored.
+
+\section*{Ethics Statement}
+
+We use the official shared-task data under the organizers' terms, without access to hidden test labels; all models and tools are cited and used for academic evaluation only. The system is not intended for high-stakes deployment without further validation and bias auditing.
+
+\section*{Declaration of AI Assistance}
+
+AI coding and writing assistants were used for implementation support and text editing. All experiments, code, metrics and scientific claims were verified by the authors, who take full responsibility for the paper.
+
+\section*{Acknowledgments}
+
+We thank the SemEval-2027 Task~3 organizers for designing the task and releasing the data.
+
+%====================================================================
+\bibliography{custom}
+\bibliographystyle{acl_natbib}
+
+\appendix
+
+\section{Author Contributions}
+\label{app:contrib}
+Each author led one component and shared responsibility for experiments, analysis, writing and review; all authors contributed equally. Lobna Khalifa: data pipeline, TF-IDF baselines, metric. Sherifa Helmy: embeddings, similarity features, classifiers. Jowayria Hamdy: XLM-R input formats and fine-tuning. Rokayya Aly: temporal modeling, imbalance handling, optimization pipeline.
+
+\section{Reproducibility Notes}
+\label{app:repro}
+Notebooks (one per component) run top to bottom with fixed seeds and folds; runs are cached, and outputs and library versions are saved under \texttt{member4\_outputs/}.
+
+\section{Additional Baselines}
+\label{app:baselines}
+\begin{table}[h]
+\centering\footnotesize
+\begin{tabular}{p{0.3\columnwidth}p{0.5\columnwidth}c}
+\hline
+\textbf{Model} & \textbf{Setting} & \textbf{\metric{}} \\
+\hline
+All-1 / per-word majority & -- & 0.472 / 0.192 \\
+TF-IDF + LR & context + target, words & 0.471 \\
+TF-IDF + SVM & context, char $n$-grams & 0.484 \\
+mE5-large + LR & similarity + word $z$ & 0.523 \\
+mE5-large + MLP & sentence + def.\ ($\odot,-$) & 0.639 \\
+LaBSE + SVM & target token only & 0.697 \\
+XLM-R & marked pair, with def. & 0.541 \\
+XLM-R & marked sentence, no def. & 0.617 \\
+XLM-R final & 8 epochs, 3-seed avg.\ & 0.704 \\
+\hline
+\end{tabular}
+\caption{Baselines from the other team components on the random split (P1); XLM-R rows are 3-seed last-epoch means except the final row (probability average; single-run mean 0.652). Under leave-one-word-out validation, LaBSE target-token falls from 0.697 to 0.223.}
+\label{tab:baselines}
+\end{table}
+
+\end{document}
