@@ -34,6 +34,20 @@ results/                    # small CSV/JSON/TeX result files exported from the 
 | III | Jowayria Hamdy | Fine-tuning `xlm-roberta-base` as a cross-encoder with `<TGT> … </TGT>` special tokens. Eight controlled input formats (F1-F8), then a staged LR × batch-size and max-length × epochs search, then a final config run over 3 seeds. Exports the released model | `member3_outputs/*`, `xlmr_final/` |
 | IV | Rokayya Aly | Temporal modeling and optimisation under word-grouped 5-fold CV (unseen words, "P2"). Variants V0-V7: year text, period token, class weighting, word-class weighting, oversampling, combinations. Cross-fitted post-processing (seed averaging, ensembling, temporal smoothing, semantic+temporal stacker, threshold tuning). Bootstrap CIs, error analysis, submission writer/validator | `member4_outputs/*`, `submission_dev_DRYRUN.zip` |
 
+### Part V: scoring diagnostics and zero-shot definition matching
+
+The test set contains only **new** target words: 40 new Swedish words plus five other languages. The 10 released Swedish words are development words.
+
+Part V does three things:
+- **Diagnostics.** It checks why the development leaderboard scored our dry-run at 0.27 against 0.43 locally: `sentence_id` matching against the raw files, label agreement, and the metric lines of the official `evaluation.py` if it is attached.
+- **ID-safe writer.** It writes submissions that copy every `sentence_id` verbatim from `usages.jsonl`.
+- **Zero-shot scorers.** It adds two models that were never trained on these words: a multilingual NLI model (`MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7`) and a cross-lingual reranker (`BAAI/bge-reranker-v2-m3`). Their scores are combined with Part IV's XLM-R probabilities in a stacker that is cross-fitted over held-out words.
+
+The best system by out-of-fold macro F1 on unseen words is written to `member4_outputs/partV/`:
+- `submission_dev_V2.zip`, for the development phase;
+- `submission_test_V2.zip`, for the evaluation phase when `TEST_ROOT` is set;
+- `submission_dev_ALL1.zip`, the all-1 baseline.
+
 ## Results
 
 All scores use the official metric (mean per-word macro F1) on Swedish (SV), the only labelled language in the released train/dev data (1,983 usages, 10 words).
@@ -137,6 +151,7 @@ print(f"P(usage expresses the hypothesized sense) = {p:.3f}")
 - **Part II metric:** model selection and the LOWO evaluation used positive-class F1. They now use the official per-word macro F1, like the other parts.
 - **Removed hard-coded numbers** from an earlier run (0.4724 / 0.4843).
 - **Released model kept:** the final XLM-R checkpoint is now exported to `xlmr_final/` (with `semeval_release_info.json`) instead of being deleted.
+- **Exact `sentence_id`s:** all JSONL files are read with the `json` module. `pd.read_json` turned string IDs such as `"0012"` into numbers, which can stop submissions from matching the gold file. Part V's writer copies IDs verbatim from `usages.jsonl`.
 - **Housekeeping:**
   - added the missing `FileLink` import;
   - removed a duplicate section header;
