@@ -73,8 +73,9 @@ The SemEval-2027 Task 3 train/dev data is not redistributed in this repo (organi
 1. Create a Kaggle notebook and import `final-nlp-project-2.ipynb` (File → Import Notebook).
 2. **Settings:** Accelerator = **GPU T4 x1**, Internet = **On** (needed to download `xlm-roberta-base`, LaBSE and mE5 from the Hugging Face Hub).
 3. **Add Input:** attach the dataset containing the language folders above. The notebook searches `/kaggle/input` recursively for `usages.jsonl`, so no path needs to be edited.
-4. **Run All.** A full run takes about 7-9 hours on one T4. Every transformer run in Parts III and IV is cached on disk, so a restarted session resumes where it stopped. To check the pipeline end to end, first set `QUICK_RUN = True` in the Part III and Part IV config cells; this smoke test takes about 10-20 minutes.
-5. Download from `/kaggle/working`:
+4. *(Optional, for publishing)* Under **Add-ons → Secrets**, add `HF_TOKEN` (a Hugging Face token with Write access) and `GH_TOKEN` (a GitHub fine-grained token with Contents: Read and write on this repo), and switch both on for the notebook. The **Publish** cells at the end then upload the model to the Hugging Face Hub and push the result tables to `results/` in this repo. Without the secrets those cells are skipped.
+5. **Run All.** A full run takes about 7-9 hours on one T4. Every transformer run in Parts III and IV is cached on disk, so a restarted session resumes where it stopped. To check the pipeline end to end, first set `QUICK_RUN = True` in the Part III and Part IV config cells; this smoke test takes about 10-20 minutes.
+6. If you did not use the publish secrets, download these from `/kaggle/working`:
    - `experiment_outputs.zip` (all result tables)
    - `xlmr_final.zip` (the released model)
    - `member4_outputs/submission_dev_DRYRUN.zip`
