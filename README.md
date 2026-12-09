@@ -4,7 +4,10 @@ NLP Final Project (Fall 2026), Faculty of Computers and Data Science, Alexandria
 
 **Task.** You get a target word, a dated usage sentence with the target span marked, and a hypothesized sense definition. Predict whether the usage expresses that sense: label `1` if it does, `0` if it does not.
 
-**Official metric.** For each word, compute macro F1 over labels {0, 1}. Average these scores over the words of a language, then average over languages. In the notebook this is `score()` / `group_f1_table()` in Part IV and `official_style_score()` in Part III.
+**Official metric.** Codabench scores **positive-class F1 per word** (sklearn's default `average="binary"`), averaged over the words of a language, then over languages.
+- **Evidence:** on the development phase, an all-1 submission scores **0.47**. Under macro F1 it would score 0.236.
+- **The GitHub scorer differs:** the task's GitHub [`evaluation.py`](https://github.com/ChangeIsKey/semeval2027-task3/blob/main/evaluation.py) uses `average="macro"`, but it cannot run on Codabench's Python 3.7 image.
+- **In the notebook:** one switch, `F1_AVERAGE` in Part I's config (default `"binary"`), controls every metric. Part V reports both variants.
 
 | Resource | Link |
 |---|---|
@@ -50,7 +53,7 @@ The best system by out-of-fold macro F1 on unseen words is written to `member4_o
 
 ## Results
 
-All scores use the official metric (mean per-word macro F1) on Swedish (SV), the only labelled language in the released train/dev data (1,983 usages, 10 words).
+All scores below are from the previous run and use per-word **macro** F1; they will be replaced after the rerun with the Codabench metric (positive-class F1) on Swedish (SV), the only labelled language in the released train/dev data (1,983 usages, 10 words).
 
 - **P1** = random stratified 80/20 split. Validation words also appear in training, so P1 is optimistic.
 - **P2** = word-grouped 5-fold CV, so every word is unseen at prediction time.
