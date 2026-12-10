@@ -28,10 +28,11 @@ bonus/
                           all-positive fallback, cache, API keys, rate limit, status page
     train_small_model.py  trains/exports the small model (word-grouped CV, parity check vs scikit-learn)
     deploy_vercel.py      deploy | model --off/--on (failure test) | teardown
-  services/, deploy/      container version (FastAPI + XLM-R, micro-batching, job queue, dashboard) for Docker hosts;
-                          not deployed: Hugging Face now requires a paid plan for Docker Spaces
-  loadtest/               locustfile.py, run_tests.py (step + failure tests, raw data), analyze.py (graphs, summary)
-  design/                 design document (LaTeX + PDF) and figures
+  loadtest/               locustfile.py, run_tests.py (step + failure tests), analyze.py (graphs, summary)
+    results/              raw data: step_20261210_073343 (up to 600 users), step_20261210_074439 (breaking point),
+                          failure_20261210_080049 (model off on both deployments)
+  demo/                   web dashboard for the live demo (server.py + index.html), terminal demo, recording guide
+  design/                 design_document.pdf (+ LaTeX source) and figures
 ```
 
 ## Reproduce

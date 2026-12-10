@@ -38,7 +38,6 @@ venv/
 improvement_outputs/
 
 # bonus: deployment secrets (never commit)
-bonus/deploy/secrets.local.json
 bonus/vercel/secrets.local.json
 bonus/vercel/.build/
 **/.vercel/

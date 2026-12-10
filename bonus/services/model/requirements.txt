@@ -1,8 +1,0 @@
-transformers>=5.0,<6   # the model was saved with transformers 5.x
-huggingface_hub>=0.26
-sentencepiece>=0.2
-protobuf>=4.25
-fastapi>=0.115
-uvicorn[standard]>=0.32
-pydantic>=2.9
-numpy
