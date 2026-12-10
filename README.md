@@ -1,80 +1,123 @@
 # Squid at SemEval-2027 Task 3, Subtask 2: Hypothesis-Driven Change Detection
 
 NLP Final Project (Fall 2026), Faculty of Computers and Data Science, Alexandria University.
+Team **Squid**: Lobna Khalifa, Sherifa Helmy, Jowayria Hamdy, Rokayya Aly.
 
-**Task.** You get a target word, a dated usage sentence with the target span marked, and a hypothesized sense definition. Predict whether the usage expresses that sense: label `1` if it does, `0` if it does not.
-
-**Official metric.** Codabench scores **positive-class F1 per word** (sklearn's default `average="binary"`), averaged over the words of a language, then over languages.
-- **Evidence:** on the development phase, an all-1 submission scores **0.47**. Under macro F1 it would score 0.236.
-- **The GitHub scorer differs:** the task's GitHub [`evaluation.py`](https://github.com/ChangeIsKey/semeval2027-task3/blob/main/evaluation.py) uses `average="macro"`, but it cannot run on Codabench's Python 3.7 image.
-- **In the notebook:** one switch, `F1_AVERAGE` in Part I's config (default `"binary"`), controls every metric. Part V reports both variants.
+**Best development-phase score on Codabench: 0.61.** It comes from zero-shot LLM sense judgments (notebook 02). On the same leaderboard, the all-1 baseline scores 0.47.
 
 | Resource | Link |
 |---|---|
-| Code (this repo) | https://github.com/rokayyaaly/NLP_semeval3 |
-| Fine-tuned model | https://huggingface.co/Rokayya/xlmr-semeval2027-task3-subtask2-sv |
-| Paper (ACL/SemEval template) | [`paper/main.tex`](paper/main.tex) |
-| Assignment and bonus specs | [`docs/`](docs/) |
+| Code | this repository |
+| Fine-tuned XLM-R model | https://huggingface.co/Rokayya/xlmr-semeval2027-task3-subtask2-sv |
+| System paper (ACL template) | [`paper/main.tex`](paper/main.tex) |
+| Assignment and bonus specifications | [`docs/`](docs/) |
 
----
+## The task
+
+Each example has:
+- a target word;
+- a dated usage sentence, with the target span given by character offsets;
+- a hypothesised sense definition.
+
+Predict `1` if the usage expresses that sense, otherwise `0`.
+
+**Data.** The released labelled data is Swedish (SV): 1,983 usages of 10 *development* words. The test set contains only unseen words: 40 new Swedish words plus English, Italian, Spanish, Dutch and Russian. Every model therefore has to generalise to new words, and all our main evaluations hold out whole words.
+
+**Metric.** Codabench scores the **positive-class F1 per word**, averaged over the words of a language and then over languages. We established this by probing the leaderboard:
+- an all-1 submission scores 0.47 on Codabench;
+- per-word *macro* F1 would give that submission 0.236.
+
+The task's GitHub [`evaluation.py`](https://github.com/ChangeIsKey/semeval2027-task3/blob/main/evaluation.py) uses `average="macro"`. Both notebooks have a single switch, `F1_AVERAGE` (default `"binary"`, the Codabench metric). Both also score every submission ZIP with a local replica of the official scorer before upload.
 
 ## Repository layout
 
 ```
-final-nlp-project-2.ipynb   # the whole system: Parts I-IV (one part per team member), run top to bottom
-requirements.txt            # Python dependencies
-paper/                      # LaTeX sources of the system paper (main.tex, custom.bib, acl.sty, acl_natbib.bst)
-docs/                       # assignment PDF and bonus (cloud deployment) PDF
-results/                    # small CSV/JSON/TeX result files exported from the final run
+notebooks/
+  01_full_pipeline.ipynb     # Parts I-V: baselines, embeddings, XLM-R fine-tuning, temporal modelling, diagnostics
+  02_llm_improvement.ipynb   # final system: zero-shot LLM yes/no scores + cross-fitted decision rule
+results/
+  codabench_dev_submissions.csv   # every development-phase submission and its Codabench score
+  partV_unseen_word_cv.csv        # notebook 01, Part V: all systems under word-grouped CV (Codabench metric)
+paper/                       # LaTeX sources of the system paper
+docs/                        # assignment and bonus specifications (PDF)
+requirements.txt
 ```
 
-## Method overview
+The task data is **not** included; the organisers' licence does not allow redistribution. See [Data](#data).
 
-| Part | Member | What it does | Main outputs |
-|---|---|---|---|
-| I | Lobna Khalifa | Data loading, joining and validation of `definitions`/`usages`/`subtask2`. Stratified 80/20 split (seed 42) shared by the whole team. Simple baselines (all-0, all-1, per-word majority). TF-IDF (word/char n-grams) + Logistic Regression / Linear SVM, with feature ablations (context, target, definition, year) | `member1_outputs/train.csv`, `validation.csv`, `all_baseline_comparisons.csv` |
-| II | Sherifa Helmy | Frozen multilingual sentence embeddings (`sentence-transformers/LaBSE`, `intfloat/multilingual-e5-base`, `intfloat/multilingual-e5-large`). Sentence, window, target-token and definition embeddings and their interactions. LR / SVM / MLP classifiers tuned with 3-fold CV. Leave-one-word-out (LOWO) generalisation test | `member1_outputs/member2_*.csv` |
-| III | Jowayria Hamdy | Fine-tuning `xlm-roberta-base` as a cross-encoder with `<TGT> … </TGT>` special tokens. Eight controlled input formats (F1-F8), then a staged LR × batch-size and max-length × epochs search, then a final config run over 3 seeds. Exports the released model | `member3_outputs/*`, `xlmr_final/` |
-| IV | Rokayya Aly | Temporal modeling and optimisation under word-grouped 5-fold CV (unseen words, "P2"). Variants V0-V7: year text, period token, class weighting, word-class weighting, oversampling, combinations. Cross-fitted post-processing (seed averaging, ensembling, temporal smoothing, semantic+temporal stacker, threshold tuning). Bootstrap CIs, error analysis, submission writer/validator | `member4_outputs/*`, `submission_dev_DRYRUN.zip` |
+## Method
 
-### Part V: scoring diagnostics and zero-shot definition matching
+### Notebook 01: the team pipeline (one part per member)
 
-The test set contains only **new** target words: 40 new Swedish words plus five other languages. The 10 released Swedish words are development words.
+| Part | Member | What it does |
+|---|---|---|
+| I | Lobna Khalifa | Data loading, joining and validation. Shared stratified 80/20 split (seed 42). Simple baselines: all-0, all-1, per-word majority. TF-IDF (word/char n-grams) with Logistic Regression and Linear SVM, plus feature ablations (context, target, definition, year). |
+| II | Sherifa Helmy | Frozen multilingual embeddings (LaBSE, multilingual-E5 base/large): sentence, window, target-token and definition vectors, and their interactions. LR/SVM/MLP classifiers tuned with 3-fold CV. Leave-one-word-out generalisation test. |
+| III | Jowayria Hamdy | `xlm-roberta-base` fine-tuned as a cross-encoder, with `<TGT> … </TGT>` marker tokens. Eight input formats compared, then a staged hyper-parameter search and a 3-seed final model. This model is the one released on the Hugging Face Hub. |
+| IV | Rokayya Aly | Temporal modelling and optimisation under word-grouped 5-fold CV, where every word is unseen. Variants: year text, period token, class weighting, word-class weighting, oversampling. Cross-fitted post-processing: seed averaging, stacking, threshold tuning. Bootstrap CIs, error analysis and the submission writer. |
+| V | team | Scoring diagnostics with a replica of the official scorer, and an ID-safe submission writer. Zero-shot NLI (`mDeBERTa-v3-base-xnli`) and reranker (`bge-reranker-v2-m3`) scores. Decision rules tuned for the Codabench metric. |
 
-Part V does three things:
-- **Diagnostics.** It checks why the development leaderboard scored our dry-run at 0.27 against 0.43 locally. It scores the submitted ZIP with a replica of the [official scorer](https://github.com/ChangeIsKey/semeval2027-task3/blob/main/evaluation.py) (per-word `f1_score(average='macro')`, mean over words, then mean over the languages submitted) and compares IDs and labels with the raw files.
-- **ID-safe writer.** It writes submissions that copy every `sentence_id` verbatim from `usages.jsonl`.
-- **Zero-shot scorers.** It adds two models that were never trained on these words: a multilingual NLI model (`MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7`) and a cross-lingual reranker (`BAAI/bge-reranker-v2-m3`). Their scores are combined with Part IV's XLM-R probabilities in a stacker that is cross-fitted over held-out words.
+### Notebook 02: final system (zero-shot LLM sense judgments)
 
-The best system by out-of-fold macro F1 on unseen words is written to `member4_outputs/partV/`:
-- `submission_dev_V2.zip`, for the development phase;
-- `submission_test_V2.zip`, for the evaluation phase when `TEST_ROOT` is set;
-- `submission_dev_ALL1.zip`, the all-1 baseline.
+Part V showed that, on unseen words, none of the fine-tuned or embedding models ranks the usages of a word much better than chance. The best mean per-word AUC was 0.46–0.60. With rankings that weak, no system beat all-1 under the Codabench metric (see [`results/partV_unseen_word_cv.csv`](results/partV_unseen_word_cv.csv)).
+
+Notebook 02 replaces the trained scorers with instruction-tuned LLMs, which are **never trained on the task data**:
+
+1. **LLM scoring.** `Qwen2.5-7B-Instruct` and `Qwen2.5-14B-Instruct` run in 4-bit on a Kaggle T4. Each usage gets this prompt:
+   > Text: "… [[target]] …"
+   > Target word: "…" (dictionary form: …). Candidate meaning: "…"
+   > Is the target word used with this meaning in the text? Answer with Yes or No only.
+
+   The score is `log P(Yes) − log P(No)` at the first answer token. No text is generated.
+2. **Candidate scores.** Each LLM alone, the LLM ensemble (mean of per-word z-scores), and the ensemble combined with the reranker and NLI scores from Part V.
+3. **Decision rules:**
+   - a fixed rule, `P(Yes) > P(No)`;
+   - global and per-word thresholds;
+   - per-word rank drop;
+   - prevalence-gated rank drop;
+   - **expected-F1 decoding.** Scores are calibrated into probabilities. Then, within each word, the top-*k* usages are labelled 1, where *k* maximises the expected F1 `2·Σtop-k q / (k + Σq)`. Positive rates differ widely between words (from 6% to 95%), and this rule adapts to each word.
+4. **Honest selection.** Every rule parameter and calibration is fitted on held-out **words** only (word-grouped 5-fold cross-fitting). All-1 is always a candidate. The system with the best cross-fitted score is written to `submission_dev_LLM.zip`. For the test phase it is refitted on all development words and applied to the test words.
 
 ## Results
 
-All scores below are from the previous run and use per-word **macro** F1; they will be replaced after the rerun with the Codabench metric (positive-class F1) on Swedish (SV), the only labelled language in the released train/dev data (1,983 usages, 10 words).
+### Codabench development phase (official scorer)
 
-- **P1** = random stratified 80/20 split. Validation words also appear in training, so P1 is optimistic.
-- **P2** = word-grouped 5-fold CV, so every word is unseen at prediction time.
-
-| System | Protocol | Macro F1 |
+| Submission | System | Score |
 |---|---|---|
-| All-1 baseline | P2 (all data) | 0.2358 |
-| Best TF-IDF (SVM, context+target, word n-grams) | P1 | 0.6079 |
-| Best frozen embedding (LaBSE target token + SVM) | P1 | 0.7269 |
-| XLM-R final (F1_sent_marked, 3 seeds, seed-averaged probabilities) | P1 | 0.7009 |
-| XLM-R V0 base | P2 | 0.3102 |
-| XLM-R V5 oversampling (best single variant) | P2 | 0.3659 |
-| **Final system: S8 hybrid stacker on V5** | P2 | **0.4323** |
+| `submission_dev_DRYRUN.zip` | Part IV stacker, selected by macro F1 | 0.27 |
+| `submission_dev_V2.zip` | Part IV per-word rank + threshold, selected by macro F1 | 0.31 |
+| `submission_dev_ALL1.zip` | All-1 baseline | 0.47 |
+| **`submission_dev_LLM.zip`** | **Zero-shot Qwen2.5 scores + cross-fitted decision rule (notebook 02)** | **0.61** |
 
-> These numbers come from the last full Kaggle run. After the bug fixes below, the notebook is being re-run, and this table, `results/` and the paper will be updated from that run's outputs. **Official leaderboard:** the test data is released on 22 Jan 2027. The test-set result will be added after submission.
+The first two submissions were tuned for macro F1. That predicts many zeros, which the positive-class metric penalises. Finding the metric mismatch and then improving the per-word ranking are the two steps from 0.27 to 0.61.
+
+### Word-grouped cross-validation (notebook 01, Part V, Codabench metric)
+
+| System | F1 on unseen words | Mean per-word AUC |
+|---|---|---|
+| All-1 baseline | 0.4716 | 0.500 |
+| Part IV final (per-word z-norm + threshold) | 0.4724 | 0.463 |
+| Reranker + XLM-R, cross-fitted threshold | 0.4669 | 0.600 |
+| XLM-R (Part IV), threshold 0.5 | 0.2499 | 0.463 |
+
+The full table is in [`results/partV_unseen_word_cv.csv`](results/partV_unseen_word_cv.csv).
+
+### Random split vs. unseen words
+
+On the random 80/20 split (P1), the same words appear in training and validation. Scores there are much higher than on unseen words:
+
+| Model | Random split (P1, macro F1) | Unseen words |
+|---|---|---|
+| LaBSE target token + SVM | 0.697 | 0.223 (leave-one-word-out) |
+| XLM-R final (3-seed probability average) | 0.70 | 0.31 (word-grouped CV, macro F1) |
+
+P1 numbers therefore measure memorisation of the 10 words, not the test condition. We report them only as an upper reference.
 
 ## Reproducing the results
 
 ### Data
 
-The SemEval-2027 Task 3 train/dev data is not redistributed in this repo (organisers' licence). Download it from the task page and arrange it like this:
+Download the SemEval-2027 Task 3 train/dev data from the task page and arrange it like this:
 
 ```
 <DATA_ROOT>/
@@ -82,56 +125,55 @@ The SemEval-2027 Task 3 train/dev data is not redistributed in this repo (organi
     definitions.jsonl   # {"word", "definition"}
     usages.jsonl        # {"word", "sentence_id", "text", "pos", "period_label", "start", "end", "year"}
     subtask2.jsonl      # {"word", "sentence_id", "label"}
-  EN/ IT/ ES/ NL/ RU/   # optional, used automatically when present
+  EN/ IT/ ES/ NL/ RU/   # optional; used automatically when present
 ```
 
-### Option A: Kaggle (the environment used for the reported numbers)
+Both notebooks search `/kaggle/input` recursively for these files. Outside Kaggle, set the environment variable `SEMEVAL_DATA_ROOT=<DATA_ROOT>`.
 
-1. Create a Kaggle notebook and import `final-nlp-project-2.ipynb` (File → Import Notebook).
-2. **Settings:** Accelerator = **GPU T4 x1**, Internet = **On** (needed to download `xlm-roberta-base`, LaBSE and mE5 from the Hugging Face Hub).
-3. **Add Input:** attach the dataset containing the language folders above. The notebook searches `/kaggle/input` recursively for `usages.jsonl`, so no path needs to be edited.
-4. *(Optional, for publishing)* Under **Add-ons → Secrets**, add `HF_TOKEN` (a Hugging Face token with Write access) and `GH_TOKEN` (a GitHub fine-grained token with Contents: Read and write on this repo), and switch both on for the notebook. The **Publish** cells at the end then upload the model to the Hugging Face Hub and push the result tables to `results/` in this repo. Without the secrets those cells are skipped.
-5. **Run All.** A full run takes about 7-9 hours on one T4. Every transformer run in Parts III and IV is cached on disk, so a restarted session resumes where it stopped. To check the pipeline end to end, first set `QUICK_RUN = True` in the Part III and Part IV config cells; this smoke test takes about 10-20 minutes.
-6. If you did not use the publish secrets, download these from `/kaggle/working`:
-   - `experiment_outputs.zip` (all result tables)
-   - `xlmr_final.zip` (the released model)
-   - `member4_outputs/submission_dev_DRYRUN.zip`
+### Notebook 02: final system (about 20–40 minutes)
 
-### Option B: Local machine (Linux/Windows, CUDA GPU with at least 8 GB recommended)
+1. On Kaggle, import `notebooks/02_llm_improvement.ipynb` (File → Import Notebook).
+2. Settings: Accelerator **GPU T4 x2**, Internet **On**.
+3. Add Input: the data folder above.
+   - *Optional:* the output of a notebook 01 run, so the NLI and reranker scores are reused. Otherwise they are recomputed.
+4. **Run All.** The outputs go to `improvement_outputs/`:
+   - `submission_dev_LLM.zip`, for upload to Codabench;
+   - `improvement_systems.csv`, the full candidate table;
+   - `improvement_summary.json`;
+   - the cached LLM scores.
+5. **Test phase:** set `TEST_ROOT` in the configuration cell to the test data folder and run again. This writes `submission_test_LLM.zip`.
+
+### Notebook 01: full team pipeline (about 7–9 hours on one T4)
+
+1. Import `notebooks/01_full_pipeline.ipynb`. Use **GPU T4**, Internet **On**, and attach the data.
+2. **Run All.** Transformer runs are cached on disk, so a restarted session resumes where it stopped. For a 10–20 minute smoke test, first set `QUICK_RUN = True` in the Part III and Part IV config cells.
+3. **Optional publishing:** add the Kaggle Secrets `HF_TOKEN` (Write access) and `GH_TOKEN` (Contents: read and write). The last cells then upload the model to the Hugging Face Hub and push the result tables. Without the secrets those cells are skipped.
+
+### Local run (CUDA GPU)
 
 ```bash
-git clone https://github.com/rokayyaaly/NLP_semeval3.git
-cd NLP_semeval3
-python -m venv .venv
-source .venv/bin/activate            # Windows: .venv\Scripts\activate
-pip install torch --index-url https://download.pytorch.org/whl/cu124   # pick the build for your CUDA version
+git clone https://github.com/rokayyaaly/NLP_semeval3.git && cd NLP_semeval3
+python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
+pip install torch --index-url https://download.pytorch.org/whl/cu124   # match your CUDA version
 pip install -r requirements.txt
-
-export SEMEVAL_DATA_ROOT=/path/to/DATA_ROOT     # Windows PowerShell: $env:SEMEVAL_DATA_ROOT="D:\path\to\DATA_ROOT"
-jupyter nbconvert --to notebook --execute --inplace \
-    --ExecutePreprocessor.timeout=-1 final-nlp-project-2.ipynb
+export SEMEVAL_DATA_ROOT=/path/to/DATA_ROOT            # PowerShell: $env:SEMEVAL_DATA_ROOT="D:\path\to\DATA_ROOT"
+jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 notebooks/02_llm_improvement.ipynb
 ```
-
-Outside Kaggle, outputs are written to `./member1_outputs`, `./member3_outputs`, `./member4_outputs` and `./xlmr_final` next to the notebook.
 
 ### Seeds and determinism
 
-- **Data split:** `SEED = 42`, `VALIDATION_SIZE = 0.20`, stratified by language × word × label. Parts I-IV all use the same split.
-- **Part II:** 3-fold `StratifiedKFold(random_state=42)`.
-- **Part III:** format search on seeds 42/43/44, hyper-parameter search on 42/43, final runs on 42/43/44. `torch.backends.cudnn.deterministic = True`.
-- **Part IV:** word-grouped 5-fold CV with fold seed 42, training seeds 42/43.
-- **GPU nondeterminism:** fp16/AMP on GPU is not bit-exact. The same seed can vary by about ±0.02-0.05 F1 on single runs. This is why every comparison is reported as a mean over seeds.
+- **Shared split:** `SEED = 42`, 20% validation, stratified by language × word × label.
+- **Word-grouped CV:** 5 folds with fold seed 42.
+  - XLM-R training seeds are 42 and 43 (Part IV), and 42/43/44 (Part III).
+  - Notebook 02 uses the same fold seed for all cross-fitting.
+- **LLM scoring** is deterministic: a single forward pass, no sampling.
+- **GPU nondeterminism:** fp16 training on GPU is not bit-exact. Single fine-tuning runs can vary by about ±0.02–0.05 F1, so comparisons are reported as means over seeds.
 
-### Producing a test submission
+### Submission format
 
-When the official test data is released:
+A ZIP whose root holds one `{LANG}_subtask2.jsonl` per language. Each line is `{"word": str, "sentence_id": str, "label": 0|1}`. `sentence_id` is copied verbatim from `usages.jsonl`, because the official scorer rejects any unknown or missing ID.
 
-1. Put the test language folders (with `definitions.jsonl` and `usages.jsonl`) under some folder.
-2. Set `TEST_ROOT` to that folder in the Part IV config cell, then re-run Part IV.
-
-The final S8 system is refit on all labelled data, and `write_submission()` writes `submission.zip`. Its root contains one `{LANG}_subtask2.jsonl` file per language, each row being `{"word": str, "sentence_id": str, "label": 0|1}`. `validate_submission()` checks the layout before you upload it to the leaderboard.
-
-## Using the released model
+## Using the released XLM-R model
 
 ```python
 import torch
@@ -140,53 +182,48 @@ from transformers import AutoTokenizer, AutoModelForSequenceClassification
 repo = "Rokayya/xlmr-semeval2027-task3-subtask2-sv"
 tok = AutoTokenizer.from_pretrained(repo)
 model = AutoModelForSequenceClassification.from_pretrained(repo).eval()
-
-# Input format F1_sent_marked: the sentence with the target span wrapped in <TGT> ... </TGT>
-text = "Hon målade ett <TGT> motiv </TGT> från skärgården."
+text = "Hon målade ett <TGT> motiv </TGT> från skärgården."   # target span wrapped in <TGT> ... </TGT>
 with torch.no_grad():
     p = model(**tok(text, return_tensors="pt")).logits.softmax(-1)[0, 1].item()
-print(f"P(usage expresses the hypothesized sense) = {p:.3f}")
+print(f"P(usage expresses the hypothesised sense) = {p:.3f}")
 ```
 
-## Fixes in this version of the notebook
+## Fixes and changes during the project
 
-- **Year extraction regex (Part I):** `r"(18|19|20)\\d{2}"` never matched, so `year` was NaN for every row and the "+year" TF-IDF ablations never saw a year. It is now `\d`. The same bug in the whitespace normalisation regex is also fixed.
-- **Part II metric:** model selection and the LOWO evaluation used positive-class F1. They now use the official per-word macro F1, like the other parts.
-- **Removed hard-coded numbers** from an earlier run (0.4724 / 0.4843).
-- **Released model kept:** the final XLM-R checkpoint is now exported to `xlmr_final/` (with `semeval_release_info.json`) instead of being deleted.
-- **Exact `sentence_id`s (safety measure):** all JSONL files are now read with the `json` module. `pd.read_json` can turn string IDs such as `"0012"` into numbers, and the official scorer rejects a submission with any unknown or missing ID. Part V's writer copies IDs verbatim from `usages.jsonl`.
-- **Housekeeping:**
-  - added the missing `FileLink` import;
-  - removed a duplicate section header;
-  - Kaggle-only paths now fall back to local folders;
-  - `SEMEVAL_DATA_ROOT` environment variable support.
+- **Metric:** all model selection now uses the metric that Codabench actually scores (positive-class F1). It was macro F1 before, which explains the first leaderboard scores of 0.27 and 0.31.
+- **Exact IDs:** JSONL files are read with the `json` module, so string `sentence_id`s are never converted to numbers. Submissions copy IDs verbatim and are checked against the raw files with a scorer replica.
+- **Year regex (Part I):** `r"(18|19|20)\\d{2}"` never matched, so `year` was empty for every row. It is now `\d`, and the same bug in the whitespace regex is fixed.
+- **Part II metric:** Part II now uses the same per-word metric as the other parts.
+- **Removed numbers:** hard-coded comparison numbers from an earlier run are gone.
+- **Released model:** the final XLM-R checkpoint is exported to the Hugging Face Hub instead of being deleted.
+- **Portability:** Kaggle-only paths fall back to local folders (`SEMEVAL_DATA_ROOT`). The publish cells read tokens only from Kaggle Secrets and are non-fatal.
+- **New system:** zero-shot LLM scoring with expected-F1 decoding (notebook 02) raised the development score from 0.47 (all-1) to 0.61.
 
 ## Author contributions
 
 | Member | Contribution |
 |---|---|
-| Lobna Khalifa | Data pipeline (loading, joining, validation, shared train/validation split), simple baselines, TF-IDF + linear-model systems and their feature ablations (Part I) |
-| Sherifa Helmy | Frozen multilingual embedding systems (LaBSE, mE5-base/large), representation and interaction features, LR/SVM/MLP classifiers, leave-one-word-out generalisation study (Part II) |
-| Jowayria Hamdy | XLM-R cross-encoder fine-tuning: target-marker special tokens, input-format ablation (F1-F8), staged hyper-parameter search, multi-seed final model and inference function (Part III) |
-| Rokayya Aly | Temporal modeling (year/period inputs), imbalance handling (class/word-class weighting, oversampling), word-grouped CV protocol, cross-fitted optimisation pipeline (seed averaging, stacker, thresholding), submission writer (Part IV) |
+| Lobna Khalifa | Data pipeline, shared split, simple baselines, TF-IDF systems and feature ablations (Part I) |
+| Sherifa Helmy | Frozen multilingual embedding systems, interaction features, classifiers, leave-one-word-out study (Part II) |
+| Jowayria Hamdy | XLM-R cross-encoder fine-tuning, input-format ablation, hyper-parameter search, released model (Part III) |
+| Rokayya Aly | Temporal modelling, imbalance handling, word-grouped CV, cross-fitted optimisation, submission writer, scoring diagnostics and LLM system (Parts IV–V, notebook 02) |
 
 All members took part in writing the paper and preparing the presentation.
 
-## External resources (cited in the paper)
+## External resources
 
 - **Models:**
-  - XLM-RoBERTa: `xlm-roberta-base` (Conneau et al., 2020)
-  - LaBSE: `sentence-transformers/LaBSE` (Feng et al., 2022)
-  - multilingual-E5: `intfloat/multilingual-e5-base` and `intfloat/multilingual-e5-large` (Wang et al., 2022)
-- **Libraries:**
-  - Hugging Face Transformers (Wolf et al., 2020)
-  - PyTorch (Paszke et al., 2019)
-  - scikit-learn (Pedregosa et al., 2011)
-  - sentence-transformers
-- **Data:** SemEval-2027 Task 3 train/dev data (task organisers). Test labels were never used.
+  - `xlm-roberta-base` (Conneau et al., 2020)
+  - `sentence-transformers/LaBSE` (Feng et al., 2022)
+  - `intfloat/multilingual-e5-base` and `intfloat/multilingual-e5-large` (Wang et al., 2022)
+  - `MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7`
+  - `BAAI/bge-reranker-v2-m3`
+  - `Qwen/Qwen2.5-7B-Instruct` and `Qwen/Qwen2.5-14B-Instruct` (Qwen Team, 2024), loaded as 4-bit `unsloth/*-bnb-4bit` copies
+- **Libraries:** Hugging Face Transformers, PyTorch, scikit-learn, sentence-transformers, bitsandbytes.
+- **Data:** SemEval-2027 Task 3 train/dev data, from the task organisers. No test labels were used.
 
 ## Declaration of AI assistance
 
-- **Coding:** we used AI coding assistants (including Claude) for implementation support, debugging and refactoring the notebook, and for preparing this repository (README, requirements, Hugging Face model card and upload).
-- **Writing:** we used AI writing assistants for text editing.
-- **Responsibility:** the authors checked all experiments, code, metrics and scientific claims, and take full responsibility for them.
+- **Coding:** we used AI coding assistants (including Claude) for implementation support, debugging, refactoring, and preparing this repository (README, requirements, model card).
+- **Writing:** we used AI assistants for text editing.
+- **Responsibility:** the authors checked all experiments, code, metrics and claims, and take full responsibility for them.

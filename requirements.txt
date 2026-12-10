@@ -12,5 +12,7 @@ sentencepiece>=0.2
 protobuf>=4.25
 requests>=2.31
 huggingface_hub>=0.25
+accelerate>=1.0          # notebook 02: device_map="auto"
+bitsandbytes>=0.45       # notebook 02: 4-bit LLM loading
 jupyter>=1.0
 ipython>=8.0

@@ -33,3 +33,6 @@ __pycache__/
 .venv/
 venv/
 .env
+
+# LLM improvement notebook outputs
+improvement_outputs/

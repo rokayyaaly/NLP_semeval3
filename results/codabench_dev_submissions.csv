@@ -1,0 +1,5 @@
+submission,system,codabench_score
+submission_dev_DRYRUN.zip,"Part IV final stacker, selected by macro F1 (first run)",0.27
+submission_dev_V2.zip,"Part IV S13 per-word rank + global threshold, selected by macro F1",0.31
+submission_dev_ALL1.zip,All-1 baseline,0.47
+submission_dev_LLM.zip,"Zero-shot Qwen2.5 LLM yes/no scores + cross-fitted decision rule (notebook 02)",0.61
