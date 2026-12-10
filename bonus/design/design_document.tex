@@ -4,6 +4,8 @@
 \usepackage[utf8]{inputenc}
 \usepackage{lmodern,microtype,booktabs,tabularx,graphicx,xcolor,enumitem,hyperref}
 \usepackage{tikz}
+\usepackage{float}
+\usepackage{needspace}
 \usetikzlibrary{positioning,arrows.meta,fit,backgrounds,shapes.geometric}
 \hypersetup{colorlinks,linkcolor=blue!50!black,urlcolor=blue!50!black}
 \setlist{itemsep=1pt,topsep=3pt}
@@ -36,7 +38,7 @@ Dalala is an API and web tool that does this triage automatically. It takes a wo
 
 %=====================================================================================================
 \section{System architecture}
-\begin{figure}[h]
+\begin{figure}[H]
 \centering
 \begin{tikzpicture}[font=\small, node distance=6mm and 8mm,
   box/.style={draw, rounded corners=2pt, align=center, minimum height=9mm, fill=white},
@@ -90,9 +92,11 @@ Serverless functions have a size limit and no GPU, so the deployed model is a sm
 \end{itemize}
 
 %=====================================================================================================
+\Needspace{24\baselineskip}
 \section{Design decisions}
 \label{sec:decisions}
-\begin{table}[h]
+Table~\ref{tab:decisions} lists each requirement of the assignment. For each one it shows how the deployed demo meets it, and how a production system would meet it at larger scale.
+\begin{table}[H]
 \small
 \begin{tabularx}{\textwidth}{@{}p{3.0cm}X X@{}}
 \toprule
@@ -122,11 +126,14 @@ Prometheus and Grafana with on-call alerts. Keys hashed in the database, secrets
 \bottomrule
 \end{tabularx}
 \caption{How each requirement is met in the deployed demo and in the production design.}
+\label{tab:decisions}
 \end{table}
 
 %=====================================================================================================
+\Needspace{14\baselineskip}
 \section{Failure handling}
-\begin{table}[h]
+The system is built so that a failing model never turns into a failing request. Table~\ref{tab:failures} lists the failure modes and how the gateway reacts to each one.
+\begin{table}[H]
 \small
 \begin{tabularx}{\textwidth}{@{}p{3.6cm}X p{3.4cm}@{}}
 \toprule
@@ -139,6 +146,7 @@ Traffic spike or flood & Rate limits per key. Vercel scales instances, and its f
 \bottomrule
 \end{tabularx}
 \caption{Failure modes and how the system reacts.}
+\label{tab:failures}
 \end{table}
 
 \noindent\textbf{Kill switch.} To switch the model off we redeploy both model services with \texttt{MODEL\_ENABLED=0} (\texttt{deploy\_vercel.py model --off}). The services then answer 503, just as a crashed model would.
@@ -154,7 +162,7 @@ Traffic spike or flood & Rate limits per key. Vercel scales instances, and its f
   \item \textbf{Raw data:} Locust CSVs (including the per-second history) and the HTML report, plus the gateway metrics every 5~s. All of it is in \texttt{bonus/loadtest/results/}.
 \end{itemize}
 
-\begin{table}[h]
+\begin{table}[H]
 \small\centering
 \begin{tabular}{@{}rrrrrl@{}}
 \toprule
@@ -183,7 +191,7 @@ Traffic spike or flood & Rate limits per key. Vercel scales instances, and its f
   \item \textbf{Breaking point.} At 1{,}200 users p95 rose to 2.2~s. At 1{,}300 users, Vercel's automatic DDoS protection classified our single test machine as an attack and answered 99\% of requests with HTTP 403 (a ``Security Checkpoint'' page). The limit we reached is the platform's flood protection, not the model services, which kept answering. Real traffic from many clients would not trip it in the same way.
 \end{itemize}
 
-\begin{figure}[h]
+\begin{figure}[H]
 \centering
 \includegraphics[width=.8\textwidth]{figures/step_test.png}
 \caption{Step load test: throughput, p50/p95 latency and error rate for each user level.}
@@ -196,7 +204,7 @@ Traffic spike or flood & Rate limits per key. Vercel scales instances, and its f
   \item \textbf{Client errors: 0 of 5{,}808 requests.} p95 latency stayed between 150 and 220~ms in every phase. Fallback answers are faster (p50 84~ms) because no model call succeeds.
 \end{itemize}
 
-\begin{figure}[h]
+\begin{figure}[H]
 \centering
 \includegraphics[width=.8\textwidth]{figures/failure_timeline.png}
 \caption{Failure test. The shaded window is between the off and on requests; each switch takes effect about 30--40~s later, when the redeploy goes live. Fallback answers replace model answers, and the error line stays at 0.}
@@ -218,7 +226,7 @@ Traffic spike or flood & Rate limits per key. Vercel scales instances, and its f
 
 \paragraph{Accurate tier (Qwen2.5-14B, batch).} On Kaggle we measured 5{,}020~s for 1{,}983 usages, i.e.\ 2.5~s per usage. The 4-bit model was spread over two T4 GPUs. At $2 \times \$0.40$/h, that is \$0.56 per 1{,}000 usages. This is a conservative figure: the model fits on one T4, and better batching would lower it.
 
-\begin{table}[h]
+\begin{table}[H]
 \small\centering
 \begin{tabular}{@{}lll@{}}
 \toprule
