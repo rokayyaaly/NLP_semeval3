@@ -1,4 +1,4 @@
-"""Sensus demo dashboard: a local web app for the live demo and the screen recording.
+"""Dalala demo dashboard: a local web app for the live demo and the screen recording.
 
     $env:VERCEL_TOKEN = "<token>"      # needed only for the model OFF/ON buttons (failure test)
     python bonus/demo/server.py         # then open http://127.0.0.1:8765
@@ -238,7 +238,7 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     url = f"http://127.0.0.1:{PORT}"
-    print(f"Sensus demo dashboard: {url}   (Ctrl+C to stop)")
+    print(f"Dalala demo dashboard: {url}   (Ctrl+C to stop)")
     if not os.getenv("VERCEL_TOKEN"):
         print('note: VERCEL_TOKEN is not set, so the model OFF/ON buttons will not work. Set it with quotes: $env:VERCEL_TOKEN = "vcp_..."')
     if os.getenv("NO_BROWSER") != "1":

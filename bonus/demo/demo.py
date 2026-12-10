@@ -1,4 +1,4 @@
-"""Live demo of Sensus for the screen recording (press Enter to advance each step).
+"""Live demo of Dalala for the screen recording (press Enter to advance each step).
 
     $env:VERCEL_TOKEN = "<token>"        # only needed for the failure step (switching the model off/on)
     python bonus/demo/demo.py            # press Enter to advance each step
@@ -42,7 +42,7 @@ ITEM = {"word": "motiv", "text": "Konstnären valde ett ovanligt motiv för sin 
 if not os.getenv("VERCEL_TOKEN"):
     print(f"{R}VERCEL_TOKEN is not set: the failure test (model off/on) will be skipped.{X}")
     print('Set it first, with quotes:  $env:VERCEL_TOKEN = "vcp_..."')
-print(f"{B}Sensus live demo{X}  gateway: {G}")
+print(f"{B}Dalala live demo{X}  gateway: {G}")
 print("models:", ", ".join(sec["MODEL_URLS"]))
 
 step("1. Health of the gateway and both model deployments (Frankfurt + Washington)")

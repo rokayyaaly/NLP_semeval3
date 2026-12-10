@@ -8,7 +8,7 @@
 \hypersetup{colorlinks,linkcolor=blue!50!black,urlcolor=blue!50!black}
 \setlist{itemsep=1pt,topsep=3pt}
 
-\title{\textbf{Sensus}: Cloud Deployment and Startup System Design\\[2pt]
+\title{\textbf{Dalala}: Cloud Deployment and Startup System Design\\[2pt]
 \large SemEval-2027 Task 3 Project Bonus --- Team Squid}
 \author{Rokayya Aly, Lobna Khalifa, Sherifa Helmy, Jowayria Hamdy\\Faculty of Computers and Data Science, Alexandria University}
 \date{December 2026}
@@ -17,7 +17,7 @@
 \maketitle
 
 \begin{abstract}
-\noindent Sensus (Latin for ``sense, meaning'') is a hypothetical startup. It answers one question for dictionary publishers and digital archives: \emph{is this word, in this text, used in this sense?} A sense classifier trained on the SemEval-2027 Task~3 Swedish data is one component of its cloud pipeline.
+\noindent Dalala (Arabic for ``semantic meaning'') is a hypothetical startup. It answers one question for dictionary publishers and digital archives: \emph{is this word, in this text, used in this sense?} A sense classifier trained on the SemEval-2027 Task~3 Swedish data is one component of its cloud pipeline.
 \begin{itemize}
   \item \textbf{What we deployed:} an API gateway and two model services in two regions (Frankfurt and Washington~DC), on Vercel serverless functions (free Hobby plan).
   \item \textbf{What the gateway does:} API keys, rate limits, a cache, latency-based routing, timeouts, retries on the other region, circuit breakers, a status page, and a fallback that keeps answering when the model is down.
@@ -32,7 +32,7 @@ Code and raw data: \url{https://github.com/rokayyaaly/NLP_semeval3/tree/main/bon
 \section{The startup in one paragraph}
 Dictionaries and digital archives need to know \emph{when} a word sense appears, spreads or fades. For each sense they look for dated example sentences (``citations'') that use the word in that sense. Today lexicographers find them by reading thousands of corpus hits by hand.
 
-Sensus is an API and web tool that does this triage automatically. It takes a word, a sense definition and a corpus of dated usages, and returns which usages express the sense. A dashboard shows how the sense spreads over time. The sense classifier is the component inside this product. Section~\ref{sec:business} gives the business plan.
+Dalala is an API and web tool that does this triage automatically. It takes a word, a sense definition and a corpus of dated usages, and returns which usages express the sense. A dashboard shows how the sense spreads over time. The sense classifier is the component inside this product. Section~\ref{sec:business} gives the business plan.
 
 %=====================================================================================================
 \section{System architecture}
@@ -67,7 +67,7 @@ Sensus is an API and web tool that does this triage automatically. It takes a wo
 \node[draw=blue!40, fill=blue!2, rounded corners, inner sep=6pt, fit=(edge)(gw)(m1)(m2), label={[font=\scriptsize, blue!50!black]above:Deployed on Vercel (free Hobby plan)}] {};
 \end{scope}
 \end{tikzpicture}
-\caption{Sensus architecture. The blue parts are deployed and load-tested. The grey dashed parts belong to the production design (Section~\ref{sec:decisions}).}
+\caption{Dalala architecture. The blue parts are deployed and load-tested. The grey dashed parts belong to the production design (Section~\ref{sec:decisions}).}
 \label{fig:arch}
 \end{figure}
 
@@ -244,7 +244,7 @@ Peak (2M fast + 2M LLM usages/month) & Vercel Pro, Postgres, Redis; T4 batch wor
   \item \textbf{The problem:} editing one sense entry means finding, dating and checking citations. With corpus tools this is keyword search followed by hours of manual reading, because most hits use a different sense. Editors also have to show \emph{when} a sense emerged, which requires scanning dated corpora period by period.
 \end{itemize}
 
-\paragraph{Product and the model's role.} Sensus has three parts:
+\paragraph{Product and the model's role.} Dalala has three parts:
 \begin{enumerate}
   \item \textbf{API:} \texttt{/v1/predict}, plus a job endpoint for corpus scans in production.
   \item \textbf{Web app:} the user uploads a corpus or connects an archive, picks a word, and writes or imports a sense definition. The app returns the usages that express the sense, a timeline of the sense's share by period, and the best candidate citations.
