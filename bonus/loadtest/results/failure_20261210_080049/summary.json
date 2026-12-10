@@ -1,0 +1,23 @@
+{
+  "test": "failure",
+  "model_off_requested_s": 60.1,
+  "model_off_live_s": 60.1,
+  "model_on_requested_s": 180.6,
+  "model_on_live_s": 180.6,
+  "client_requests": 5808,
+  "client_failures": 0,
+  "client_error_rate": 0.0,
+  "fallback_share_by_phase": {
+    "after": 0.0685,
+    "before": 0.0,
+    "outage": 0.7758,
+    "transition": 0.7492
+  },
+  "recovery_s_after_model_on": 41.6,
+  "p95_ms_by_phase": {
+    "after": 190.0,
+    "before": 150.0,
+    "outage": 200.0,
+    "transition": 220.0
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "test": "step",
+  "aborted": true,
+  "note": "no user level ran long enough to measure (stopped by the safety rule)"
+}

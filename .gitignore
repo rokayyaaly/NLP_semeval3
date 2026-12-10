@@ -39,3 +39,9 @@ improvement_outputs/
 
 # bonus: deployment secrets (never commit)
 bonus/deploy/secrets.local.json
+bonus/vercel/secrets.local.json
+bonus/vercel/.build/
+**/.vercel/
+
+# raw load-test data is ours (no SemEval data)
+!bonus/loadtest/results/**/*.jsonl

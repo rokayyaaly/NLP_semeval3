@@ -1,0 +1,28 @@
+{
+  "test": "step",
+  "slo_p95_ms": 2000.0,
+  "max_error_rate": 0.01,
+  "max_concurrent_users": 500,
+  "at_that_level": {
+    "users": 500,
+    "seconds": 16,
+    "requests": 6979,
+    "rps": 436.19,
+    "p50_ms": 120,
+    "p95_ms": 450,
+    "p99_ms": 760,
+    "error_rate": 0.0,
+    "passes": true
+  },
+  "first_failing_level": {
+    "users": 600,
+    "seconds": 9,
+    "requests": 4760,
+    "rps": 528.89,
+    "p50_ms": 135,
+    "p95_ms": 2300,
+    "p99_ms": 2600,
+    "error_rate": 0.0,
+    "passes": false
+  }
+}

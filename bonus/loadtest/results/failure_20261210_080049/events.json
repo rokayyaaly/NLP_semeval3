@@ -1,0 +1,41 @@
+[
+  {
+    "t": 0,
+    "event": "start",
+    "test": "failure",
+    "env": {
+      "CONSTANT_USERS": "20",
+      "RUN_SECONDS": "330",
+      "LOAD_SHAPE": "constant"
+    }
+  },
+  {
+    "t": 60.1,
+    "event": "model OFF requested"
+  },
+  {
+    "t": 60.1,
+    "event": "model OFF",
+    "response": {
+      "returncode": 0,
+      "output": "  sensetrack-model-iad (iad1) -> https://sensetrack-model-iad.vercel.app\n  sensetrack-model-fra (fra1) -> https://sensetrack-model-fra.vercel.app\nmodels DISABLED\n"
+    }
+  },
+  {
+    "t": 180.6,
+    "event": "model ON requested"
+  },
+  {
+    "t": 180.6,
+    "event": "model ON",
+    "response": {
+      "returncode": 0,
+      "output": "  sensetrack-model-fra (fra1) -> https://sensetrack-model-fra.vercel.app\n  sensetrack-model-iad (iad1) -> https://sensetrack-model-iad.vercel.app\nmodels ENABLED\n"
+    }
+  },
+  {
+    "t": 332.1,
+    "event": "end",
+    "start_epoch": 1796882449.8176813
+  }
+]

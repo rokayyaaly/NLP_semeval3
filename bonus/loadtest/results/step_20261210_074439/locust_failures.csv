@@ -1,0 +1,2 @@
+Method,Name,Error,Occurrences,First Seen,Last Seen
+POST,/v1/predict,CatchResponseError('HTTP 403'),49024,2026-12-10T05:53:07Z,2026-12-10T05:54:01Z

@@ -1,0 +1,18 @@
+[
+  {
+    "t": 0,
+    "event": "start",
+    "test": "step",
+    "env": {
+      "MAX_USERS": "1500",
+      "STEP_SECONDS": "40",
+      "STEP_USERS": "100",
+      "LOAD_SHAPE": "step"
+    }
+  },
+  {
+    "t": 563.0,
+    "event": "end",
+    "start_epoch": 1796881479.2367702
+  }
+]

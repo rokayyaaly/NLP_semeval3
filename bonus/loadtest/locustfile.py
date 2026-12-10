@@ -11,7 +11,8 @@ Shapes (env LOAD_SHAPE):
 """
 import os, random
 
-from locust import HttpUser, LoadTestShape, constant, task
+from locust import LoadTestShape, constant, task
+from locust.contrib.fasthttp import FastHttpUser
 
 API_KEY = os.getenv("SENSETRACK_KEY", "")
 
@@ -45,16 +46,22 @@ def make_item():
     return {"word": word, "text": text, "start": start, "end": start + len(form)}
 
 
-class SenseTrackUser(HttpUser):
+class SenseTrackUser(FastHttpUser):
     wait_time = constant(float(os.getenv("THINK_TIME_S", "1")))
 
     @task
     def predict(self):
         with self.client.post("/v1/predict", json={"items": [make_item()]}, name="/v1/predict",
                               headers={"X-API-Key": API_KEY, "Cache-Control": "no-cache"}, catch_response=True, timeout=30) as r:
-            # A fallback answer (model down) is still a valid, degraded response; the gateway counts fallbacks separately.
+            # Successful answers are recorded per source ("model", "cache", "fallback"), so the failure test can show
+            # fallback answers replacing model answers. A fallback answer is a valid (degraded) response, not an error.
             if r.status_code != 200:
                 r.failure(f"HTTP {r.status_code}")
+                return
+            try:
+                r.request_meta["name"] = f"/v1/predict [{r.json()['results'][0]['source']}]"
+            except Exception:
+                r.failure("invalid JSON")
 
 
 class Shape(LoadTestShape):
@@ -77,4 +84,4 @@ class Shape(LoadTestShape):
                 return None
         if step * self.step_users >= self.max_users:      # the step at MAX_USERS has run: done
             return None
-        return min(self.max_users, (step + 1) * self.step_users), max(1, self.step_users)
+        return min(self.max_users, (step + 1) * self.step_users), min(self.step_users, int(os.getenv("SPAWN_RATE", "50")))
