@@ -48,6 +48,17 @@ python bonus/vercel/deploy_vercel.py teardown           # delete everything afte
 
 ## Live demo script
 
+**Web dashboard (used for the recorded demo).** Set `$env:VERCEL_TOKEN = "..."` (with quotes), then run `python bonus/demo/server.py` and open http://127.0.0.1:8765. It shows:
+- live health of the gateway and both regions;
+- a prediction form;
+- live traffic with a per-second chart of model, cache, fallback and error answers;
+- buttons that switch the model off and on;
+- the recorded load-test results.
+
+The script is in [`demo/RECORDING_GUIDE.md`](demo/RECORDING_GUIDE.md).
+
+**By hand:**
+
 1. Open https://sensetrack-gateway.vercel.app. The status page shows both model deployments as healthy.
 2. Send a request from `/docs`. The `source` field says `model`. Send the same request again and it says `cache`.
 3. Run `python bonus/vercel/deploy_vercel.py model --off`. Within about a minute the status page shows both models DOWN. Requests still return HTTP 200, with `source: fallback` and `degraded: true`.

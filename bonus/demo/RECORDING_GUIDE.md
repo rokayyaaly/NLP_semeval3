@@ -1,37 +1,40 @@
-# Recording the SenseTrack demo (about 5–6 minutes)
+# Recording the SenseTrack demo (about 5 minutes)
 
-## Before you record
+The demo is a web dashboard ([`index.html`](index.html)) served by a small local server ([`server.py`](server.py)).
+- **What the server does:** it calls the live gateway on Vercel, generates the test traffic, and switches the model off and on.
+- **Security:** the API keys and the Vercel token stay in the terminal and never reach the browser.
 
-1. **Recorder.** Press **Win + Alt + R** to use the Xbox Game Bar, which is built into Windows. It records one window. To record the browser and the terminal together, use **OBS Studio** (free) with a "Display capture" source.
-2. **Set up in advance:**
-   - **Terminal:** open it in `D:\Projects\nlp`, set a large font (Ctrl + mouse wheel), and run `$env:VERCEL_TOKEN = "<token>"` there before recording (the quotes are required).
-   - **Browser:** open https://sensetrack-gateway.vercel.app and https://sensetrack-gateway.vercel.app/docs in two tabs.
-   - **Design document:** open the PDF at the architecture diagram.
-3. **Warm up.** Run `curl https://sensetrack-gateway.vercel.app/health` once, so the first request on camera isn't a cold start.
+A terminal version, [`demo.py`](demo.py), also exists (`python bonus/demo/demo.py --auto`).
+
+## Setup (before recording)
+
+1. Open PowerShell in `D:\Projects\nlp` and set the token. The quotes are required:
+   ```
+   $env:VERCEL_TOKEN = "vcp_..."
+   python bonus/demo/server.py
+   ```
+   The dashboard opens at http://127.0.0.1:8765. Leave the terminal running.
+2. Put the browser in full screen (F11) and zoom to about 90% if the page does not fit.
+3. Start recording: **Win + Alt + R** (Xbox Game Bar) or OBS. Stop with the same keys.
 
 ## Script
 
-| Time | Show | Say (roughly) |
+| Time | Do | Say |
 |---|---|---|
-| 0:00 | Design document, title page | "SenseTrack is a startup idea for dictionary publishers. Our SemEval model decides whether a word in a text is used in a given sense." |
-| 0:30 | Architecture diagram | Walk through the request path: client, Vercel edge (load balancing, TLS, autoscaling), gateway, then the two model deployments in Frankfurt and Washington. Point out the fallback, and the GPU batch tier that is designed but not deployed. |
-| 1:15 | Browser: status page | "This is live on Vercel's free plan. Both model deployments are healthy." |
-| 1:30 | Browser: `/docs`, then *Try it out* on `/v1/predict` | Send a request: `source: model`. Send the same one again: `source: cache`. |
-| 2:00 | Terminal: `python bonus/demo/demo.py --auto` (runs every step by itself, about 4 min; without `--auto` press Enter for each step) | Steps 1–2c: health, a prediction, the cache, and a request without an API key rejected with 401. |
-| 2:45 | demo.py step 3 | "Twenty simulated users are sending traffic. Every answer comes from the model, with no errors." |
-| 3:15 | demo.py step 4, **failure test** | "Now we switch the model off on both deployments." Wait about a minute: the ticker turns red with **fallback** answers, while **errors stay 0**. Switch to the browser: the status page shows both models **DOWN**. "The gateway retries, opens the circuit breaker and answers with the all-positive rule, which scores 0.47 on the leaderboard. Users get a degraded answer, never an error." |
-| 4:30 | demo.py step 5 | "We switch the model back on." The ticker returns to model answers. |
-| 5:00 | demo.py step 6, the graphs | **Step test:** "Raising the load in steps, the system sustained 500 concurrent users under the strict rule, and up to 1,100 users at 1,006 requests/s with p95 490 ms and 0% errors." **Failure test graph:** fallback replaces model answers, with zero errors. |
-| 5:40 | Design document, cost and business plan | "On the free tier this costs nothing. Our estimated cloud cost is about $C per 1,000 requests, against a price of $1.50." |
-
-Read X, Y, Z and C from the design document. They come from the load tests.
+| 0:00 | Top of the page | "SenseTrack tells dictionary publishers whether a word in a text is used in a given sense. The classifier was trained on the SemEval-2027 Task 3 data, and it runs in the cloud on Vercel." |
+| 0:20 | **Live architecture** | "Clients call an API gateway in Frankfurt. The gateway checks keys and rate limits, caches answers, and calls one of two model services, in Frankfurt and Washington. If one fails it retries the other, and if both fail it answers with a fallback rule. All three are green: everything is up." |
+| 0:50 | **Try it**: click **Predict** | "A prediction: the probability of the sense, the decision threshold, which region answered and how long it took." |
+| 1:10 | Click **Same request again (cache)** | "The same request again comes from the gateway's cache, in well under a millisecond." |
+| 1:20 | Click **Without API key** | "Without an API key the gateway rejects the request with 401, before it reaches the model." |
+| 1:35 | **Start traffic (20 users)** | "Twenty simulated users now send requests continuously. Blue bars are answers from the model: about 30 requests per second, zero errors." Wait about 20 s. |
+| 2:00 | **Switch model OFF (both regions)** | "Now the failure test: we switch the model off in both regions. This is a real redeploy, so it takes about 30 seconds." When the bars turn **orange**: "Both model services are down, shown in red at the top. The gateway answers every request with the fallback, which is the all-positive baseline at 0.47 F1. The error counter stays at **zero**. Users get a degraded answer, never an error." |
+| 3:15 | **Switch model ON** | "We switch the model back on." After about 30 s the bars turn **blue** again and the green banner appears. "The model is back, with zero errors during the whole outage." |
+| 4:00 | **Stop**, then scroll to **Load-test results** | "Our Locust load tests: we raised the load by 100 users every 40 seconds. Under our strict rule, p95 under 2 seconds and less than 1% errors at every level, the system holds 500 users. It kept passing up to 1,100 users at about 1,000 requests per second with p95 under half a second. At 1,300 users Vercel's DDoS protection blocked our single test machine. The recorded failure test had 0 errors in 5,808 requests." |
+| 4:45 | The two graphs | "All raw data, the graphs and the design document with the cost and business plan are in our GitHub repository." |
 
 ## After recording
 
-Commit the video, or upload it (e.g. unlisted on YouTube or Google Drive) and put the link in `bonus/README.md`. Then shut everything down:
-
-```powershell
+```
 python bonus/vercel/deploy_vercel.py teardown
 ```
-
-Do the teardown only after the graded demo or presentation.
+This deletes the three Vercel projects, as the bonus rules require. Then revoke the tokens that were shared during the project: GitHub, Hugging Face and Vercel.

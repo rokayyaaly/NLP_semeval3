@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SenseTrack · live cloud demo</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface-1: #161616; --surface-2: #1e1e1e;
+    --text-primary: #efefef; --text-secondary: #9c9c9c;
+    --grid: #2a2a2a; --axis: #474747; --border: rgba(255,255,255,0.09);
+    --series-model: #338ced; --series-cache: #00a888; --series-fallback: #e76624;
+    --good: #0aac23; --warning: #fbb315; --serious: #f18a59; --critical: #dc3c3d;
+    --accent: #338ced;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--text-primary);
+         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 22px 26px 60px; }
+  header { display: flex; align-items: center; gap: 16px; margin-bottom: 18px; }
+  .logo { width: 42px; height: 42px; border-radius: 11px; display: grid; place-items: center;
+          background: linear-gradient(135deg, #338ced, #6a4ce2); font-weight: 800; font-size: 20px; }
+  h1 { font-size: 24px; margin: 0; letter-spacing: -0.01em; }
+  .sub { color: var(--text-secondary); font-size: 14px; }
+  .pill { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px;
+          border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); font-weight: 600; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px; }
+  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--text-secondary);
+             margin: 0 0 14px; font-weight: 600; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  section { margin-top: 16px; }
+  /* architecture */
+  .arch { display: grid; grid-template-columns: 1fr 34px 1.25fr 34px 1.3fr; align-items: center; gap: 6px; }
+  .node { background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; }
+  .node b { display: block; font-size: 15px; }
+  .node small { color: var(--text-secondary); font-size: 12.5px; }
+  .node .st { margin-top: 8px; font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+  .node.down { border-color: var(--critical); box-shadow: 0 0 0 1px var(--critical) inset; }
+  .arrow { color: var(--axis); font-size: 22px; text-align: center; }
+  .models { display: grid; gap: 8px; }
+  /* form */
+  label { font-size: 12.5px; color: var(--text-secondary); display: block; margin: 0 0 5px; }
+  input, textarea { width: 100%; background: var(--surface-2); color: var(--text-primary); border: 1px solid var(--border);
+                    border-radius: 9px; padding: 9px 11px; font: inherit; }
+  textarea { min-height: 64px; resize: vertical; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  button { font: inherit; font-weight: 600; border-radius: 9px; padding: 9px 15px; cursor: pointer;
+           border: 1px solid var(--border); background: var(--surface-2); color: var(--text-primary); }
+  button:hover { filter: brightness(1.25); }
+  button:disabled { opacity: .45; cursor: default; filter: none; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { background: #3a1414; border-color: var(--critical); color: #ffb4b4; }
+  button.ok { background: #0f2c14; border-color: var(--good); color: #9be5a6; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+  .chip { font-size: 12.5px; padding: 4px 10px; border-radius: 999px; background: var(--surface-2);
+          border: 1px solid var(--border); cursor: pointer; color: var(--text-secondary); }
+  .chip:hover { color: var(--text-primary); }
+  mark { background: rgba(51,140,237,.25); color: var(--text-primary); border-bottom: 2px solid var(--series-model);
+         padding: 0 2px; border-radius: 3px; }
+  /* result */
+  .verdict { font-size: 26px; font-weight: 700; margin: 2px 0 4px; }
+  .sentence { color: var(--text-secondary); margin-bottom: 14px; }
+  .bar { position: relative; height: 12px; border-radius: 6px; background: var(--surface-2); overflow: visible; margin: 22px 0 8px; }
+  .bar .fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 6px; background: var(--series-model); }
+  .bar .thr { position: absolute; top: -6px; bottom: -6px; width: 2px; background: var(--text-primary); }
+  .bar .thr span { position: absolute; top: -18px; left: -24px; font-size: 11.5px; color: var(--text-secondary); white-space: nowrap; }
+  .meta { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 14px; }
+  .meta div { background: var(--surface-2); border-radius: 9px; padding: 8px 10px; }
+  .meta small { color: var(--text-secondary); display: block; font-size: 11.5px; }
+  .meta b { font-size: 15px; }
+  .badge { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; }
+  .empty { color: var(--text-secondary); padding: 30px 0; text-align: center; }
+  .err { color: #ffb4b4; font-weight: 600; }
+  /* KPIs */
+  .kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin: 14px 0 6px; }
+  .kpi { background: var(--surface-2); border-radius: 11px; padding: 11px 13px; }
+  .kpi small { color: var(--text-secondary); font-size: 12px; display: block; }
+  .kpi b { font-size: 26px; font-weight: 700; }
+  .kpi .unit { font-size: 13px; color: var(--text-secondary); font-weight: 500; margin-left: 2px; }
+  .legend { display: flex; gap: 16px; font-size: 13px; color: var(--text-secondary); margin: 10px 0 2px; flex-wrap: wrap; }
+  .legend i { width: 11px; height: 11px; border-radius: 3px; display: inline-block; margin-right: 6px; vertical-align: -1px; }
+  .chart { position: relative; }
+  .chart svg { display: block; width: 100%; }
+  .tip { position: absolute; pointer-events: none; background: #262626; border: 1px solid var(--border); border-radius: 9px;
+         padding: 8px 10px; font-size: 12.5px; min-width: 150px; display: none; box-shadow: 0 6px 20px rgba(0,0,0,.4); }
+  .tip div { display: flex; justify-content: space-between; gap: 14px; }
+  .tip i { width: 9px; height: 9px; border-radius: 2px; display: inline-block; margin-right: 6px; }
+  .controls { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .sep { width: 1px; height: 28px; background: var(--border); margin: 0 4px; }
+  .switchstate { font-size: 13.5px; color: var(--text-secondary); display: flex; align-items: center; gap: 8px; }
+  .spin { width: 14px; height: 14px; border: 2px solid var(--axis); border-top-color: var(--text-primary); border-radius: 50%;
+          animation: spin .8s linear infinite; display: inline-block; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .banner { display: none; margin-top: 12px; padding: 11px 14px; border-radius: 10px; font-weight: 600; }
+  .banner.show { display: block; }
+  .banner.bad { background: #2b1a10; border: 1px solid var(--serious); color: #ffd2bb; }
+  .banner.good { background: #0f2414; border: 1px solid var(--good); color: #b5efbd; }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 6px 8px; text-align: right; border-bottom: 1px solid var(--grid); }
+  th { color: var(--text-secondary); font-weight: 600; }
+  th:first-child, td:first-child { text-align: left; }
+  td.pass { color: #53c556; } td.fail { color: #ff9a9a; }
+  .imgs { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; }
+  .imgs figure { margin: 0; background: #fff; border-radius: 10px; padding: 6px; }
+  .imgs img { width: 100%; display: block; }
+  .imgs figcaption { color: #444; font-size: 12.5px; padding: 6px 4px 2px; }
+  .log { font-size: 12.5px; color: var(--text-secondary); margin-top: 10px; max-height: 84px; overflow: auto; }
+  .note { color: var(--text-secondary); font-size: 12.5px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">S</div>
+    <div>
+      <h1>SenseTrack</h1>
+      <div class="sub">Is this word, in this text, used in this sense? · live cloud demo on Vercel</div>
+    </div>
+    <div class="pill" id="sysPill"><span class="dot" style="background:var(--axis)"></span><span>checking…</span></div>
+  </header>
+
+  <!-- architecture -->
+  <div class="card">
+    <h2>Live architecture</h2>
+    <div class="arch">
+      <div class="node"><b>Client</b><small>web app · API · this dashboard</small>
+        <div class="st"><span class="dot" style="background:var(--good)"></span>HTTPS + API key</div></div>
+      <div class="arrow">→</div>
+      <div class="node" id="nGw"><b>API gateway</b><small>Vercel · Frankfurt (fra1)</small>
+        <div class="st" id="sGw">…</div>
+        <small style="display:block;margin-top:6px">cache · rate limit · retry · circuit breaker · fallback</small></div>
+      <div class="arrow">→</div>
+      <div class="models">
+        <div class="node" id="nM0"><b>Model service A</b><small>Frankfurt (fra1)</small><div class="st" id="sM0">…</div></div>
+        <div class="node" id="nM1"><b>Model service B</b><small>Washington DC (iad1)</small><div class="st" id="sM1">…</div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- try it -->
+  <section class="grid2">
+    <div class="card">
+      <h2>Try it</h2>
+      <label for="word">Target word</label>
+      <input id="word" value="motiv">
+      <div style="height:10px"></div>
+      <label for="text">Sentence (Swedish)</label>
+      <textarea id="text">Konstnären valde ett ovanligt motiv för sin nya tavla.</textarea>
+      <div class="chips" id="examples"></div>
+      <div class="row" style="margin-top:14px">
+        <button class="primary" id="btnPredict">Predict</button>
+        <button id="btnAgain">Same request again (cache)</button>
+        <button id="btnNoKey">Without API key</button>
+      </div>
+    </div>
+    <div class="card" id="resultCard">
+      <h2>Result</h2>
+      <div class="empty" id="result">Send a request to see the answer.</div>
+    </div>
+  </section>
+
+  <!-- live traffic + failure test -->
+  <section class="card">
+    <h2>Live traffic and failure test</h2>
+    <div class="controls">
+      <button class="primary" id="btnStart">▶ Start traffic (20 users)</button>
+      <button id="btnStop">■ Stop</button>
+      <div class="sep"></div>
+      <button class="danger" id="btnOff">Switch model OFF (both regions)</button>
+      <button class="ok" id="btnOn">Switch model ON</button>
+      <div class="switchstate" id="switchState"></div>
+    </div>
+    <div class="banner" id="banner"></div>
+    <div class="kpis">
+      <div class="kpi"><small>Requests / s (last 10 s)</small><b id="kRps">–</b></div>
+      <div class="kpi"><small>Answered by the model</small><b id="kModel">–</b></div>
+      <div class="kpi"><small>Answered by the fallback</small><b id="kFb">–</b></div>
+      <div class="kpi"><small>Errors (whole session)</small><b id="kErr">–</b></div>
+      <div class="kpi"><small>p95 latency (last 10 s)</small><b id="kP95">–</b></div>
+    </div>
+    <div class="legend">
+      <span><i style="background:var(--series-model)"></i>Model</span>
+      <span><i style="background:var(--series-cache)"></i>Cache</span>
+      <span><i style="background:var(--series-fallback)"></i>Fallback</span>
+      <span><i style="background:var(--critical)"></i>Errors</span>
+      <span style="margin-left:auto">Answers per second · last 2 minutes</span>
+    </div>
+    <div class="chart" id="chartWrap"><svg id="chart" height="250"></svg><div class="tip" id="tip"></div></div>
+    <div class="legend"><span><i style="background:var(--text-primary);height:2px;width:14px;vertical-align:3px"></i>Mean latency (ms) per second</span></div>
+    <div class="chart" id="latWrap"><svg id="lat" height="120"></svg><div class="tip" id="tip2"></div></div>
+    <div class="log" id="log"></div>
+  </section>
+
+  <!-- load-test results -->
+  <section class="card">
+    <h2>Load-test results (Locust, recorded)</h2>
+    <div class="kpis" id="ltKpis"></div>
+    <div class="grid2" style="margin-top:6px">
+      <div><table id="stepTable"></table><div class="note" id="stepNote"></div></div>
+      <div id="failBox"></div>
+    </div>
+    <div class="imgs" id="imgs"></div>
+  </section>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const COLORS = { model: css('--series-model'), cache: css('--series-cache'), fallback: css('--series-fallback'), error: css('--critical') };
+const THRESHOLD = 0.175;
+const fmt = n => n == null ? '–' : n.toLocaleString('en-US');
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body) });
+  return r.json();
+}
+function status(ok, label) {
+  const c = ok === true ? 'var(--good)' : ok === 'warn' ? 'var(--warning)' : 'var(--critical)';
+  const icon = ok === true ? '✓' : ok === 'warn' ? '!' : '✕';
+  return `<span class="dot" style="background:${c}"></span>${icon} ${label}`;
+}
+
+/* ---------------- health ---------------- */
+async function pollHealth() {
+  try {
+    const h = await api('/api/health');
+    const gwOk = h.gateway && h.gateway.status === 200;
+    const healthy = h.models.filter(m => m.status === 200).length;
+    $('sGw').innerHTML = status(gwOk, gwOk ? 'online' : `HTTP ${h.gateway.status}`);
+    $('nGw').classList.toggle('down', !gwOk);
+    h.models.forEach((m, i) => {
+      const ok = m.status === 200;
+      $('sM' + i).innerHTML = status(ok, ok ? 'model up' : `model DOWN (HTTP ${m.status})`);
+      $('nM' + i).classList.toggle('down', !ok);
+    });
+    let pill;
+    if (!gwOk) pill = ['var(--critical)', 'Gateway unreachable'];
+    else if (healthy === h.models.length) pill = ['var(--good)', 'All systems operational'];
+    else if (healthy > 0) pill = ['var(--warning)', 'One region down · retrying on the other'];
+    else pill = ['var(--serious)', 'Model down · fallback serving'];
+    $('sysPill').innerHTML = `<span class="dot" style="background:${pill[0]}"></span><span>${pill[1]}</span>`;
+  } catch (e) {}
+}
+
+/* ---------------- try it ---------------- */
+let lastReq = null;
+function highlight(text, start, end) {
+  return esc(text.slice(0, start)) + '<mark>' + esc(text.slice(start, end)) + '</mark>' + esc(text.slice(end));
+}
+async function predict(opts = {}) {
+  const body = { word: $('word').value.trim(), text: $('text').value.trim(), ...opts };
+  lastReq = body;
+  $('result').className = '';
+  $('result').innerHTML = '<div class="empty"><span class="spin"></span></div>';
+  const r = await api('/api/predict', body);
+  if (r.error) { $('result').innerHTML = `<div class="err">${esc(r.error)}</div>`; return; }
+  if (r.http !== 200) {
+    $('result').innerHTML = `<div class="verdict err">HTTP ${r.http} · request rejected</div>
+      <div class="sentence">${esc(JSON.stringify(r.response))}</div>
+      <div class="note">The gateway refuses requests without a valid API key, before they reach the model.</div>`;
+    return;
+  }
+  const res = r.response.results[0], resp = r.response;
+  const src = res.source;
+  const p = res.probability;
+  const region = resp.backend ? (resp.backend.includes('iad') ? 'Washington (iad1)' : 'Frankfurt (fra1)') : (src === 'cache' ? 'gateway cache' : '–');
+  const yes = res.label === 1;
+  $('result').innerHTML = `
+    <div class="verdict">${yes ? '✓ Sense present' : '✕ Different sense'}</div>
+    <div class="sentence">${highlight(r.item.text, r.item.start, r.item.end)}</div>
+    ${p == null ? `<div class="note">The model is unavailable, so the fallback rule answered (label 1, the all-positive baseline).</div>` : `
+    <div class="bar"><div class="fill" style="width:${(100 * p).toFixed(1)}%"></div>
+      <div class="thr" style="left:${100 * THRESHOLD}%"><span>threshold ${THRESHOLD}</span></div></div>
+    <div class="note">P(sense) = <b style="color:var(--text-primary)">${p.toFixed(3)}</b></div>`}
+    <div class="meta">
+      <div><small>Answered by</small><b class="badge"><span class="dot" style="background:${COLORS[src] || COLORS.error}"></span>${src}</b></div>
+      <div><small>Served from</small><b>${region}</b></div>
+      <div><small>Gateway time</small><b>${resp.latency_ms} ms</b></div>
+      <div><small>Round trip</small><b>${Math.round(r.client_ms)} ms</b></div>
+    </div>
+    ${resp.degraded ? `<div class="banner bad show">Degraded answer: ${esc(res.reason || 'model unavailable')}</div>` : ''}`;
+}
+$('btnPredict').onclick = () => predict({ nocache: true });
+$('btnAgain').onclick = () => predict({});
+$('btnNoKey').onclick = () => predict({ nokey: true });
+
+/* ---------------- traffic + switch ---------------- */
+$('btnStart').onclick = () => api('/api/traffic/start', { users: 20 });
+$('btnStop').onclick = () => api('/api/traffic/stop', {});
+$('btnOff').onclick = () => api('/api/model/off', {});
+$('btnOn').onclick = () => api('/api/model/on', {});
+
+function axisTicks(max) {
+  const raw = max / 4, mag = Math.pow(10, Math.floor(Math.log10(raw || 1)));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= raw) || raw;
+  const top = Math.max(step, Math.ceil(max / step) * step);
+  const t = []; for (let v = 0; v <= top + 1e-9; v += step) t.push(v);
+  return { top, ticks: t };
+}
+const W = () => $('chartWrap').clientWidth;
+
+function drawStack(data, marks) {
+  const svg = $('chart'), w = W(), h = 250, L = 40, R = 8, T = 22, B = 24;
+  svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  const tot = d => d.model + d.cache + d.fallback + d.error;
+  const { top, ticks } = axisTicks(Math.max(10, ...data.map(tot)));
+  const n = data.length, cw = (w - L - R) / n, y = v => T + (h - T - B) * (1 - v / top);
+  let s = '';
+  ticks.forEach(v => { s += `<line x1="${L}" x2="${w - R}" y1="${y(v)}" y2="${y(v)}" stroke="${css('--grid')}" stroke-width="1"/>
+    <text x="${L - 6}" y="${y(v) + 4}" fill="${css('--text-secondary')}" font-size="11" text-anchor="end">${v}</text>`; });
+  data.forEach((d, i) => {
+    let acc = 0;
+    const x = L + i * cw + 1, bw = Math.max(1, cw - 2);
+    for (const k of ['model', 'cache', 'fallback', 'error']) {
+      if (!d[k]) continue;
+      const y0 = y(acc), y1 = y(acc + d[k]);
+      const gap = acc > 0 ? 2 : 0;
+      const hh = Math.max(0.5, y0 - y1 - gap);
+      s += `<rect x="${x}" y="${y1}" width="${bw}" height="${hh}" rx="${Math.min(2, bw / 2)}" fill="${COLORS[k]}"/>`;
+      acc += d[k];
+    }
+  });
+  s += `<line x1="${L}" x2="${w - R}" y1="${y(0)}" y2="${y(0)}" stroke="${css('--axis')}"/>`;
+  const t0 = data.length ? data[0].t : 0;
+  [120, 90, 60, 30, 0].forEach(sec => {
+    const x = L + (n - sec) * cw - (sec === 0 ? cw / 2 : 0);
+    s += `<text x="${x}" y="${h - 6}" fill="${css('--text-secondary')}" font-size="11" text-anchor="${sec === 120 ? 'start' : sec === 0 ? 'end' : 'middle'}">${sec === 0 ? 'now' : '−' + sec + ' s'}</text>`;
+  });
+  marks.forEach((m, j) => {
+    const x = L + (m.t - t0) * cw;
+    if (x < L || x > w - R) return;
+    const c = /OFF/.test(m.label) ? css('--critical') : /ON/.test(m.label) ? css('--good') : css('--text-secondary');
+    s += `<line x1="${x}" x2="${x}" y1="${T - 4}" y2="${h - B}" stroke="${c}" stroke-dasharray="4 3" stroke-width="1.5"/>
+      <text x="${x + 4}" y="${T - 8 + (j % 2) * 11}" fill="${c}" font-size="11" font-weight="600">${esc(m.label)}</text>`;
+  });
+  s += `<rect id="hov" x="0" y="${T}" width="0" height="${h - T - B}" fill="rgba(255,255,255,0.07)"/>`;
+  svg.innerHTML = s;
+  svg.onmousemove = ev => {
+    const r = svg.getBoundingClientRect(), mx = (ev.clientX - r.left) * (w / r.width);
+    const i = Math.floor((mx - L) / cw);
+    if (i < 0 || i >= n) { $('tip').style.display = 'none'; return; }
+    const d = data[i];
+    $('hov').setAttribute('x', L + i * cw); $('hov').setAttribute('width', cw);
+    const ago = n - 1 - i;
+    $('tip').innerHTML = `<b>${ago === 0 ? 'last second' : ago + ' s ago'}</b>` +
+      ['model', 'cache', 'fallback', 'error'].map(k => `<div><span><i style="background:${COLORS[k]}"></i>${k === 'error' ? 'errors' : k}</span><b>${d[k]}</b></div>`).join('') +
+      `<div><span>mean latency</span><b>${d.mean_ms == null ? '–' : Math.round(d.mean_ms) + ' ms'}</b></div>`;
+    const tip = $('tip'); tip.style.display = 'block';
+    const px = ev.clientX - r.left;
+    tip.style.left = (px > r.width - 190 ? px - 175 : px + 14) + 'px'; tip.style.top = '20px';
+  };
+  svg.onmouseleave = () => { $('tip').style.display = 'none'; const hv = $('hov'); if (hv) hv.setAttribute('width', 0); };
+}
+
+function drawLatency(data) {
+  const svg = $('lat'), w = W(), h = 120, L = 40, R = 8, T = 8, B = 18;
+  svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  const vals = data.map(d => d.mean_ms).filter(v => v != null);
+  const { top, ticks } = axisTicks(Math.max(200, ...vals));
+  const n = data.length, cw = (w - L - R) / n, y = v => T + (h - T - B) * (1 - v / top);
+  let s = '';
+  ticks.forEach((v, i) => { if (i % 2) return; s += `<line x1="${L}" x2="${w - R}" y1="${y(v)}" y2="${y(v)}" stroke="${css('--grid')}"/>
+    <text x="${L - 6}" y="${y(v) + 4}" fill="${css('--text-secondary')}" font-size="11" text-anchor="end">${v}</text>`; });
+  let path = '', pen = false;
+  data.forEach((d, i) => {
+    if (d.mean_ms == null) { pen = false; return; }
+    const x = L + (i + 0.5) * cw;
+    path += (pen ? 'L' : 'M') + x.toFixed(1) + ',' + y(d.mean_ms).toFixed(1); pen = true;
+  });
+  s += `<line x1="${L}" x2="${w - R}" y1="${y(0)}" y2="${y(0)}" stroke="${css('--axis')}"/>`;
+  s += `<path d="${path}" fill="none" stroke="${css('--text-primary')}" stroke-width="2" stroke-linejoin="round"/>`;
+  svg.innerHTML = s;
+  svg.onmousemove = ev => {
+    const r = svg.getBoundingClientRect(), mx = (ev.clientX - r.left) * (w / r.width);
+    const i = Math.floor((mx - L) / cw);
+    if (i < 0 || i >= n) { $('tip2').style.display = 'none'; return; }
+    const d = data[i], tip = $('tip2');
+    tip.innerHTML = `<b>${n - 1 - i === 0 ? 'last second' : (n - 1 - i) + ' s ago'}</b><div><span>mean latency</span><b>${d.mean_ms == null ? '–' : Math.round(d.mean_ms) + ' ms'}</b></div>`;
+    tip.style.display = 'block'; const px = ev.clientX - r.left;
+    tip.style.left = (px > r.width - 190 ? px - 175 : px + 14) + 'px'; tip.style.top = '6px';
+  };
+  svg.onmouseleave = () => $('tip2').style.display = 'none';
+}
+
+let seenMarks = 0;
+async function pollTraffic() {
+  try {
+    const d = await api('/api/traffic');
+    const k = d.kpi;
+    $('kRps').innerHTML = k.rps ? `${k.rps}<span class="unit">req/s</span>` : '–';
+    $('kModel').innerHTML = k.model_share == null ? '–' : `${Math.round(100 * k.model_share)}<span class="unit">%</span>`;
+    $('kFb').innerHTML = k.fallback_share == null ? '–' : `${Math.round(100 * k.fallback_share)}<span class="unit">%</span>`;
+    $('kErr').innerHTML = `${fmt(d.totals.errors)}<span class="unit">of ${fmt(d.totals.requests)}</span>`;
+    $('kP95').innerHTML = k.p95_ms == null ? '–' : `${fmt(k.p95_ms)}<span class="unit">ms</span>`;
+    $('kErr').style.color = d.totals.errors ? '#ff9a9a' : '#53c556';
+    $('btnStart').disabled = d.running; $('btnStop').disabled = !d.running;
+    drawStack(d.series, d.marks); drawLatency(d.series);
+    const sw = d.switch, busy = sw.state.startsWith('switching');
+    $('btnOff').disabled = busy; $('btnOn').disabled = busy;
+    $('switchState').innerHTML = busy ? `<span class="spin"></span>Redeploying both model services (${sw.target === 'off' ? 'MODEL_ENABLED=0' : 'MODEL_ENABLED=1'}) … about 30 s`
+      : sw.state === 'off' ? status(false, 'Model switched OFF') : sw.state === 'on' ? status(true, 'Model switched ON')
+      : sw.state === 'error' ? `<span class="err">${esc(sw.log)}</span>` : '';
+    const fb = k.fallback_share || 0, b = $('banner');
+    if (d.running && fb > 0.5) { b.className = 'banner bad show'; b.textContent = `Model unavailable in both regions → the gateway answers with the fallback rule. Users still get answers: ${fmt(d.totals.errors)} errors.`; }
+    else if (d.running && sw.state === 'on' && k.model_share > 0.9) { b.className = 'banner good show'; b.textContent = `Model is back: answers come from the model again. Errors during the whole session: ${fmt(d.totals.errors)}.`; }
+    else b.className = 'banner';
+    const allMarks = d.marks.map(m => `${new Date(m.t * 1000).toLocaleTimeString()} · ${esc(m.label)}`);
+    $('log').innerHTML = allMarks.slice().reverse().join('<br>');
+  } catch (e) {}
+}
+
+/* ---------------- recorded results ---------------- */
+async function loadResults() {
+  const r = await api('/api/results');
+  const st = r.step, fl = r.failure && r.failure.summary;
+  if (st) {
+    const rows = st.rows.map(x => ({ ...x, users: +x.users, rps: +x.rps, p95: +x.p95_ms, err: +x.error_rate }));
+    const passing = rows.filter(x => x.passes === 'True');
+    const best = passing.reduce((a, b) => b.users > a.users ? b : a, passing[0]);
+    const strict = st.summary.at_that_level;
+    $('ltKpis').innerHTML = `
+      <div class="kpi"><small>Max users (strict rule)</small><b>${fmt(strict.users)}</b></div>
+      <div class="kpi"><small>Highest passing level</small><b>${fmt(best.users)}<span class="unit">users</span></b></div>
+      <div class="kpi"><small>Throughput there</small><b>${fmt(Math.round(best.rps))}<span class="unit">req/s</span></b></div>
+      <div class="kpi"><small>p95 there</small><b>${fmt(best.p95)}<span class="unit">ms</span></b></div>
+      <div class="kpi"><small>Errors in failure test</small><b style="color:#53c556">${fl ? fmt(fl.client_failures) : '–'}<span class="unit">of ${fl ? fmt(fl.client_requests) : '–'}</span></b></div>`;
+    $('stepTable').innerHTML = `<tr><th>Users</th><th>Req/s</th><th>p50 ms</th><th>p95 ms</th><th>Errors</th><th>SLO</th></tr>` +
+      rows.map(x => `<tr><td>${fmt(x.users)}</td><td>${fmt(Math.round(x.rps))}</td><td>${fmt(+x.p50_ms)}</td><td>${fmt(x.p95)}</td>
+        <td>${(100 * x.err).toFixed(1)}%</td><td class="${x.passes === 'True' ? 'pass' : 'fail'}">${x.passes === 'True' ? '✓ pass' : '✕ fail'}</td></tr>`).join('');
+    $('stepNote').textContent = `Step test ${st.run}: +100 users every 40 s. SLO: p95 ≤ 2,000 ms and < 1% errors. At 1,300+ users Vercel's DDoS protection blocked the single test machine (HTTP 403).`;
+  }
+  if (fl) {
+    const ph = fl.fallback_share_by_phase, p95 = fl.p95_ms_by_phase;
+    $('failBox').innerHTML = `<table><tr><th>Failure test phase</th><th>Fallback share</th><th>p95 ms</th></tr>
+      ${['before', 'outage', 'after'].map(k => `<tr><td>${k}</td><td>${Math.round(100 * ph[k])}%</td><td>${fmt(p95[k])}</td></tr>`).join('')}
+      </table><div class="note">Run ${esc(r.failure.run)}: 20 users for 330 s; model switched off on both services at 60 s and on at 180 s (each redeploy takes ~30–40 s to go live). Client errors: ${fl.client_failures} of ${fmt(fl.client_requests)}.</div>`;
+  }
+  const pick = r.images.filter(p => /074439\/step_test|failure_timeline/.test(p));
+  $('imgs').innerHTML = pick.map(p => `<figure><img src="${p}" alt=""><figcaption>${/failure/.test(p) ? 'Failure test: model off on both regions (shaded) → fallback, 0 errors' : 'Step test: throughput, latency and errors per user level'}</figcaption></figure>`).join('');
+}
+
+/* ---------------- init ---------------- */
+api('/api/config').then(c => {
+  $('examples').innerHTML = c.examples.map((e, i) => `<span class="chip" data-i="${i}">${esc(e.word)} · ${esc(e.text.slice(0, 34))}…</span>`).join('');
+  document.querySelectorAll('.chip').forEach(ch => ch.onclick = () => { const e = c.examples[+ch.dataset.i]; $('word').value = e.word; $('text').value = e.text; });
+  if (!c.token) { $('btnOff').title = $('btnOn').title = 'Start server.py with VERCEL_TOKEN set'; }
+});
+pollHealth(); setInterval(pollHealth, 4000);
+pollTraffic(); setInterval(pollTraffic, 1000);
+loadResults();
+window.addEventListener('resize', pollTraffic);
+</script>
+</body>
+</html>
