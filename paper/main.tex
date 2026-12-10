@@ -33,222 +33,158 @@
 \begin{document}
 \maketitle
 
+
 %====================================================================
 \begin{abstract}
-We describe Squid's system for SemEval-2027 Task 3, Subtask~2 (hypothesis-driven change detection): given a word, a dated usage sentence with a marked target and a sense definition, predict whether the usage expresses the hypothesized sense. The score is the mean per-word positive-class F1, and the core challenge is generalizing to \emph{unseen} target words. We first fine-tune \texttt{xlm-roberta-base} on a marked sentence--definition input and study temporal inputs, imbalance correction and a cross-fitted optimization pipeline. Under word-grouped cross-validation this pipeline reaches 0.480 \metric{}, only +0.008 above the all-positive baseline (0.472), because per-word AUC stays near chance (0.48--0.54); temporal inputs do not help.
-
-Our final system replaces the trained scorer with zero-shot yes/no judgments from an instruction-tuned LLM (Qwen2.5-14B-Instruct, 4-bit): the score is $\log P(\textit{Yes})-\log P(\textit{No})$, and the decision threshold is tuned on held-out words only. It raises per-word AUC to 0.804 and \metric{} on unseen words to 0.607 (+0.135 over all-positive, 95\% CI [0.018, 0.263], 9 of 10 words improved), and scores 0.61 on the official development leaderboard.
+We describe Squid's system for SemEval-2027 Task 3, Subtask~2: given a word, a dated usage with a marked target and a sense definition, predict whether the usage expresses that sense. The metric is mean per-word positive-class F1, and the test words are unseen. A fine-tuned \texttt{xlm-roberta-base} with temporal inputs, imbalance correction and a cross-fitted optimization pipeline reaches only 0.480 under word-grouped cross-validation, +0.008 above the all-positive baseline, because its per-word AUC stays near chance. Our final system instead uses zero-shot yes/no judgments from Qwen2.5-14B-Instruct, with a decision threshold fitted on held-out words. It raises per-word AUC to 0.804 and F1 on unseen words to 0.607 (+0.135 over all-positive, 95\% CI [0.018, 0.263]), and scores 0.61 on the official development leaderboard.
 \end{abstract}
 
 %====================================================================
 \section{Introduction}
 
-Lexical semantic change detection asks how word meanings shift over time. SemEval-2027 Task~3 frames it as hypothesis-driven: given a candidate sense (a definition), a system decides for each dated usage whether that sense is present \citep{organizers2026}. Similarity-based and bag-of-words baselines struggle because the decision depends on the interaction between a short definition and a context, and because models must transfer to words never seen in training.
+SemEval-2027 Task~3 frames lexical semantic change detection as hypothesis-driven: given a candidate sense (a definition), a system decides for each dated usage whether that sense is present \citep{organizers2026}. In Subtask~2 the test words are never seen in training, so a system must not memorize word-specific label priors, must cope with very different positive rates across words, and must not be selected on validation words that also occur in training.
 
-We participated in Subtask~2 (six languages, ten time periods each). A system must avoid (i) memorizing word-specific label priors, (ii) being misled by skewed label ratios in the per-word F1, and (iii) over-optimistic model selection when validation words also occur in training. Our initial hypothesis was that a multilingual cross-encoder evaluated strictly on held-out words can be improved by (a) injecting publication time and (b) optimizing the decision rule on out-of-fold predictions. When this failed to rank usages of unseen words above chance, we tested a second hypothesis: an instruction-tuned LLM that is never trained on the task words already encodes enough lexical knowledge to judge whether a usage matches a definition.
+We first tested whether a multilingual cross-encoder, evaluated strictly on held-out words, improves with publication time and with decision rules optimized on out-of-fold predictions. It did not rank usages of unseen words above chance. We then tested whether an instruction-tuned LLM, never trained on the task words, already knows enough about word senses to judge whether a usage matches a definition.
 
 \paragraph{Contributions.}
 \begin{itemize}[leftmargin=*,itemsep=0pt,topsep=2pt]
-  \item We cast Subtask~2 as marked-target sentence--definition classification and show why random-split validation and word-specific temporal priors fail on unseen words.
-  \item We combine \texttt{xlm-roberta-base}, controlled temporal and imbalance variants, and a cross-fitted pipeline (seed averaging, stacking, thresholding).
-  \item We evaluate with the official metric, per-word AUC and error diagnostics, and show that this trained pipeline barely exceeds the all-positive baseline.
-  \item We show that zero-shot LLM judgments with a decision rule cross-fitted over held-out words raise \metric{} from 0.472 to 0.607 on unseen words (0.61 on the development leaderboard).
+  \item A controlled study of temporal and imbalance variants of XLM-R under word-grouped validation, showing why random splits and temporal priors fail on unseen words.
+  \item A cross-fitted optimization pipeline (seed averaging, stacking, thresholding) that barely exceeds the all-positive baseline.
+  \item Zero-shot LLM judgments with a decision rule fitted on held-out words, which raise F1 from 0.472 to 0.607 on unseen words.
 \end{itemize}
 
 %====================================================================
 \section{Background and Related Work}
 
-\paragraph{Task formulation and data lineage.}
-Lexical semantic change has been studied as a shared task before \citep{schlechtweg2020}. Subtask~2 provides, per language, a definitions file, dated usages with target offsets, and binary labels linking each usage to a hypothesized sense \citep{organizers2026}.
-
-\paragraph{Modeling paradigms and objectives.}
-Classical systems use TF-IDF with linear classifiers; later work uses contextual or sentence embeddings and fine-tuned multilingual encoders such as XLM-R \citep{conneau2020}. Language-agnostic sentence encoders \citep{feng2022labse} and multilingual embeddings \citep{wang2022e5} give frozen representations whose similarity to a definition can serve as a feature, but they ignore token-level sentence--definition interaction. Instruction-tuned LLMs such as Qwen2.5 \citep{qwen2025} can be queried zero-shot, and 4-bit quantization \citep{dettmers2023qlora} makes 7B--14B models usable on a single consumer GPU; multilingual NLI models \citep{he2023debertav3} and cross-lingual rerankers \citep{chen2024bge} offer cheaper zero-shot alternatives. Class-weighted losses and oversampling are standard remedies for label imbalance; we study them under a per-word metric and tune thresholds only by cross-fitting.
+Lexical semantic change has been studied in earlier shared tasks \citep{schlechtweg2020}. Classical systems use TF-IDF with linear classifiers; later ones use frozen sentence embeddings \citep{feng2022labse,wang2022e5} or fine-tuned multilingual cross-encoders such as XLM-R \citep{conneau2020}. Instruction-tuned LLMs such as Qwen2.5 \citep{qwen2025} can be queried zero-shot, and 4-bit quantization \citep{dettmers2023qlora} makes 14B models usable on a single consumer GPU. Multilingual NLI models \citep{he2023debertav3} and cross-lingual rerankers \citep{chen2024bge} are cheaper zero-shot alternatives.
 
 %====================================================================
 \section{Task and Data}
 
-Each instance has a word $w$, a sentence $s$ with a marked target, a definition $d$, a date $t$ and a label $y \in \{0,1\}$. Systems are ranked by \metric{}, the mean over words of the positive-class F1; we also report per-word ROC-AUC. Only Swedish is labelled in the released training data: 1,983 usages of 10 words (705 positive, 35.6\%), so a language-level aggregation coincides with the per-word mean. Our random split P1 has 1,586 training and 397 validation usages. There are no missing labels, definitions or invalid spans; years span 1880--2023 and map to ten period indices, and each word has one definition. The all-positive baseline scores 0.472.
+Each instance has a word $w$, a sentence with a marked target, a definition $d$, a date and a label $y \in \{0,1\}$. Systems are ranked by \metric{}, the mean over words of the positive-class F1; we also report mean per-word ROC-AUC. Only Swedish is labelled in the released data: 1,983 usages of 10 words (35.6\% positive), one definition per word, years 1880--2023 in ten periods. Positive rates range from 6\% to 95\% across words, so predicting every usage positive is a strong baseline (0.472).
 
 %====================================================================
 \section{System Description}
 
-\subsection{Backbone Encoder and Input}
-We build on \texttt{xlm-roberta-base} \citep{conneau2020,wolf2020} with a maximum length of 256 tokens. The input is the pair (\texttt{word : sentence}, \texttt{definition}) with \texttt{<TGT>} and \texttt{</TGT>} around the target, and sentences are cropped to a 300-character window. Inputs average 84 tokens (95th percentile 141, maximum 196), so nothing is truncated. A standard two-class sequence-classification head gives logits $\ell = f_\theta(x)$ and softmax probabilities.
-
-\subsection{Experimental Ladder}
-Every variant changes one factor relative to the base model V0 and shares the same folds: V1 adds the publication year as text, V2 a period special token, V3 a class-weighted loss, V4 within-word class-balanced weights ($\mathcal{L}=\sum_i \omega_i\,\mathcal{L}_{\text{CE}}(\ell_i,y_i)$), V5 training-only minority oversampling, and V6 language-balanced weights (skipped, as only one language is labelled). V7 combines year text with V4 (the best temporal and imbalance components). Variants are ranked by \metric{} on out-of-fold predictions.
-
-\subsection{Inference}
-\textbf{Standard:} one pass with threshold 0.5. \textbf{XLM-R pipeline:} V4 probabilities are averaged over two training seeds, passed to a semantic+temporal stacker, and thresholded globally (cross-fitted threshold 0.15 in every fold; 0.125 when refit on all out-of-fold predictions). Variant ensembling (0.153) and label-free temporal smoothing (strength zero in all folds) did not help and are excluded. All learned post-processing is cross-fitted over word groups.
+\subsection{Fine-Tuned XLM-R Pipeline}
+We fine-tune \texttt{xlm-roberta-base} \citep{conneau2020,wolf2020} on the pair (\texttt{word : sentence}, \texttt{definition}), with \texttt{<TGT>}/\texttt{</TGT>} around the target and a 300-character context window (no input is truncated at 256 tokens). Each variant changes one factor relative to the base model V0: V1 adds the year as text, V2 a period token, V3 a class-weighted loss, V4 within-word class-balanced weights, V5 minority oversampling, and V7 combines V1 and V4. The pipeline then averages V4 over two seeds, feeds it to a semantic+temporal stacker and applies a global threshold. All learned steps are cross-fitted over word groups.
 
 \subsection{Final System: Zero-Shot LLM Judgments}
 \label{sec:llm}
-For every usage we prompt Qwen2.5-7B-Instruct and Qwen2.5-14B-Instruct \citep{qwen2025}, loaded in 4-bit NF4 with fp16 compute \citep{dettmers2023qlora}, with a system message (``expert lexicographer and historical linguist; texts can be old and contain OCR errors'') and the user message: the text cropped to 300 characters on each side of the target, with the target in \texttt{[[ ]]}; the target form and its lemma; the candidate meaning; and the question ``Is the target word used with this meaning in the text? Answer with Yes or No only.'' One forward pass gives the score $z=\log P(\textit{Yes})-\log P(\textit{No})$ at the first answer token; nothing is generated and no parameter is trained on the task data.
+We prompt Qwen2.5-7B- and 14B-Instruct \citep{qwen2025}, loaded in 4-bit NF4 \citep{dettmers2023qlora}. The prompt gives the text (300 characters on each side of the target, which is marked \texttt{[[ ]]}), the target form, its lemma and the candidate meaning, and asks: ``Is the target word used with this meaning in the text? Answer with Yes or No only.'' A single forward pass gives the score $z=\log P(\textit{Yes})-\log P(\textit{No})$; nothing is generated and nothing is trained on task data.
 
-We also form an LLM ensemble (mean of per-word $z$-scores of both models) and combinations with zero-shot NLI (mDeBERTa-v3-base-xnli; \citealp{he2023debertav3}) and reranker scores (bge-reranker-v2-m3; \citealp{chen2024bge}). Each score is paired with a decision rule: the untuned rule $z>0$; a global threshold on $z$; a per-word $z$-score threshold; a per-word rank drop (label the lowest fraction of each word 0); a prevalence-gated rank drop (applied only to words whose mean score is low); and expected-F1 decoding (calibrate, then label the top-$k$ usages of each word, with $k$ maximizing $2\sum_{\text{top-}k}q/(k+\sum q)$). Every parameter is fitted on held-out \emph{words} only, using the same word-grouped 5-fold split as P2. We select the best of the 31 candidates, all-positive included. For the test phase the selected rule is refitted on all ten words.
+Candidate scores are each LLM, their ensemble (mean of per-word $z$-scores), and combinations with zero-shot NLI and reranker scores. Each is paired with a decision rule:
+\begin{itemize}[leftmargin=*,itemsep=0pt,topsep=2pt]
+  \item $z>0$;
+  \item a global threshold on $z$;
+  \item a per-word $z$ threshold;
+  \item a per-word rank drop, which labels the lowest fraction of each word 0;
+  \item a prevalence-gated rank drop;
+  \item expected-F1 decoding, which labels the top-$k$ usages of each word, with $k$ maximizing the expected F1 under calibrated probabilities.
+\end{itemize}
+Every parameter is fitted on held-out \emph{words} only, using the P2 folds, and the best of 31 candidates is selected, all-positive included.
 
 %====================================================================
 \section{Experimental Setup}
 
-\paragraph{Protocols.}
-\textbf{P1} is a random stratified 80/20 split shared by the team; validation words also occur in training, so it is optimistic. \textbf{P2} is a word-grouped 5-fold cross-validation (two held-out words per fold, fold seed 42): whole words are held out and every row gets an out-of-fold prediction. All decisions use P2.
+\textbf{P1} is a random stratified 80/20 split; its validation words also occur in training. \textbf{P2} is word-grouped 5-fold cross-validation (two held-out words per fold), so every prediction is for an unseen word. All decisions use P2.
 
-\paragraph{Optimization.}
-AdamW \citep{loshchilov2019,kingma2015}, batch size 16, weight decay 0.01, warmup ratio 0.1, learning rate $2\times10^{-5}$, 8 epochs. These values were chosen on P1 by a staged search (input format, learning rate and batch size, length and epochs) and reused for all P2 runs. Seeds are 42, 43 for P2 and 42--44 for P1. We use PyTorch \citep{paszke2019}, Transformers \citep{wolf2020} and scikit-learn \citep{pedregosa2011} on one Kaggle T4 GPU: a P2 fold run takes 2.8--3.3 minutes (3.3--4.2 with oversampling) and the whole pipeline about 6.8 hours.
-
-\paragraph{LLM scoring.}
-LLM scoring runs on two Kaggle T4 GPUs. The 1,983 usages take 41 minutes with the 7B model and 84 minutes with the 14B model. Scoring is deterministic: one forward pass, no sampling.
-
-\paragraph{Baselines and metrics.}
-We compare with an all-positive and a per-word majority baseline, V0, TF-IDF with linear models, and frozen-embedding classifiers (LaBSE, mE5; Appendix~\ref{app:baselines}). Besides \metric{} we report per-word AUC, the P1--P2 gap, the within-word year--label association, temporal-only classifiers and paired word-bootstrap confidence intervals.
+XLM-R uses AdamW \citep{loshchilov2019}, batch size 16, learning rate $2\times10^{-5}$, 8 epochs and seeds 42/43; the values were chosen on P1. LLM scoring is deterministic and runs on two Kaggle T4 GPUs, taking 41 minutes (7B) and 84 minutes (14B) for the 1,983 usages. We use PyTorch \citep{paszke2019}, Transformers \citep{wolf2020} and scikit-learn \citep{pedregosa2011}. Confidence intervals come from a paired bootstrap over words. Appendix~\ref{app:baselines} lists TF-IDF and frozen-embedding baselines.
 
 %====================================================================
 \begin{table}[t]
 \centering\small
-\begin{tabular}{lccccc}
+\begin{tabular}{lccc}
 \hline
-\textbf{Run} & \textbf{s42} & \textbf{s43} & \textbf{P2} & \textbf{AUC} & \textbf{P1} \\
+\textbf{System} & \textbf{P2} & \textbf{AUC} & \textbf{P1} \\
 \hline
-All-1 (pool) & -- & -- & 0.472 & -- & 0.472 \\
+All-positive & 0.472 & 0.500 & 0.472 \\
 \hline
-V0 base & 0.147 & 0.181 & 0.164 & 0.504 & 0.600 \\
-V1 year text & 0.177 & 0.154 & 0.165 & 0.513 & 0.617 \\
-V2 period token & 0.127 & 0.201 & 0.164 & 0.494 & 0.627 \\
-V3 class weight & 0.178 & 0.137 & 0.157 & 0.496 & 0.593 \\
-V4 word-class w. & 0.224 & 0.217 & 0.220 & 0.484 & 0.634 \\
-V5 oversampling & 0.184 & 0.145 & 0.164 & 0.488 & 0.604 \\
-V7 year + V4 & 0.182 & 0.167 & 0.174 & 0.476 & 0.410 \\
+V0 base & 0.164 & 0.504 & 0.600 \\
+V1 year text & 0.165 & 0.513 & 0.617 \\
+V2 period token & 0.164 & 0.494 & 0.627 \\
+V3 class weight & 0.157 & 0.496 & 0.593 \\
+V4 word-class weight & 0.220 & 0.484 & 0.634 \\
+V5 oversampling & 0.164 & 0.488 & 0.604 \\
+V7 year + V4 & 0.174 & 0.476 & 0.410 \\
+XLM-R pipeline (S9) & 0.480 & 0.536 & -- \\
 \hline
-Full pipeline & -- & -- & 0.480 & 0.536 & -- \\
+NLI / reranker, best rule & 0.472 & .579/.622 & -- \\
+Qwen-7B, global thr. & 0.511 & 0.700 & -- \\
+Qwen-14B, $z>0$ & 0.486 & 0.804 & -- \\
+LLM ens., gated drop & 0.581 & 0.786 & -- \\
+Qwen-14B, gated drop & 0.587 & 0.804 & -- \\
+\textbf{Qwen-14B, global thr.} & \textbf{0.607} & \textbf{0.804} & -- \\
 \hline
 \end{tabular}
-\caption{\metric{} of single models at threshold 0.5 under the word-grouped protocol (P2; seeds s42, s43 and mean), mean per-word AUC, and \metric{} on the random split (P1). The full pipeline is cross-fitted (threshold 0.15). The P1 value of V7 is an outlier that we did not investigate.}
+\caption{\metric{} on unseen words (P2, mean of two seeds for single models, threshold 0.5), mean per-word AUC, and \metric{} on the random split (P1). Pipeline and LLM rules are cross-fitted over held-out words. The selected system (bold) scores 0.61 on the development leaderboard.}
 \label{tab:main}
 \end{table}
 
 \begin{table}[t]
 \centering\small
-\begin{tabular}{lcc}
+\begin{tabular}{lcccc}
 \hline
-\textbf{Stage} & \textbf{\metric{}} & \textbf{AUC} \\
+\textbf{Word} & \textbf{Pos.} & \textbf{All-1} & \textbf{XLM-R} & \textbf{LLM} \\
 \hline
-S2 V4, single seed & 0.224 & 0.483 \\
-S3 V4, seed average & 0.227 & 0.497 \\
-S4 all-variant ensemble & 0.153 & 0.501 \\
-S5 S3 + temporal smoothing & 0.227 & 0.497 \\
-S6 S3 + global threshold & 0.300 & 0.497 \\
-S8 stacker (semantic+temporal) & 0.074 & 0.536 \\
-S9 stacker + global threshold & 0.480 & 0.536 \\
+\textit{herre} & 0.07 & 0.132 & 0.132 & 0.410 \\
+\textit{fröken} & 0.06 & 0.109 & 0.146 & 0.116 \\
+\textit{suga} & 0.19 & 0.314 & 0.314 & 0.756 \\
+\textit{motiv} & 0.18 & 0.308 & 0.354 & 0.860 \\
+\textit{kvinna} & 0.23 & 0.371 & 0.371 & 0.372 \\
+\textit{skär} & 0.28 & 0.432 & 0.432 & 0.476 \\
+\textit{dumpa} & 0.31 & 0.474 & 0.474 & 0.482 \\
+\textit{förort} & 0.49 & 0.661 & 0.661 & 0.678 \\
+\textit{fru} & 0.89 & 0.944 & 0.944 & 0.935 \\
+\textit{exportera} & 0.95 & 0.972 & 0.972 & 0.982 \\
 \hline
-\end{tabular}
-\caption{Optimization pipeline on out-of-fold predictions; every learned step is cross-fitted over held-out words. Smoothing strength was zero in all folds; thresholds are 0.05 (S6) and 0.15 (S9). S9 is the final system.}
-\label{tab:pipeline}
-\end{table}
-
-\begin{table}[t]
-\centering\small
-\begin{tabular}{lcc}
-\hline
-\textbf{System (cross-fitted rule)} & \textbf{\metric{}} & \textbf{AUC} \\
-\hline
-All-positive baseline & 0.472 & 0.500 \\
-XLM-R pipeline (S9, Table~\ref{tab:pipeline}) & 0.480 & 0.536 \\
-NLI / reranker, best rule & 0.472 & 0.579 / 0.622 \\
-\hline
-Qwen-7B, global threshold & 0.511 & 0.700 \\
-Qwen-14B, $z>0$ (no tuning) & 0.486 & 0.804 \\
-LLM ens.\ + reranker, expected-F1 & 0.573 & 0.741 \\
-LLM ens., prevalence-gated drop & 0.581 & 0.786 \\
-Qwen-14B, prevalence-gated drop & 0.587 & 0.804 \\
-\textbf{Qwen-14B, global threshold} & \textbf{0.607} & \textbf{0.804} \\
+Mean & 0.36 & 0.472 & 0.480 & \textbf{0.607} \\
 \hline
 \end{tabular}
-\caption{Zero-shot LLM systems on held-out words (P2 folds; every rule parameter is fitted on other words). The selected system scores 0.61 on the official development leaderboard. Full table of 31 candidates in the repository.}
-\label{tab:llm}
-\end{table}
-
-\begin{table*}[t]
-\centering\footnotesize
-\begin{tabular}{lrccccrrc}
-\hline
-\textbf{Word} & \textbf{$n$} & \textbf{Pos.\ rate} & \textbf{\metric{}} & \textbf{All-1} & \textbf{AUC} & \textbf{FP} & \textbf{FN} & \textbf{LLM} \\
-\hline
-\textit{herre} & 283 & 0.071 & 0.132 & 0.132 & 0.716 & 263 & 0 & 0.410 \\
-\textit{fröken} & 174 & 0.057 & 0.146 & 0.109 & 0.424 & 117 & 0 & 0.116 \\
-\textit{suga} & 129 & 0.186 & 0.314 & 0.314 & 0.508 & 105 & 0 & 0.756 \\
-\textit{motiv} & 291 & 0.182 & 0.354 & 0.308 & 0.648 & 161 & 7 & 0.860 \\
-\textit{kvinna} & 290 & 0.228 & 0.371 & 0.371 & 0.412 & 224 & 0 & 0.372 \\
-\textit{skär} & 98 & 0.276 & 0.432 & 0.432 & 0.514 & 71 & 0 & 0.476 \\
-\textit{dumpa} & 145 & 0.310 & 0.474 & 0.474 & 0.365 & 100 & 0 & 0.482 \\
-\textit{förort} & 150 & 0.493 & 0.661 & 0.661 & 0.496 & 76 & 0 & 0.678 \\
-\textit{fru} & 274 & 0.894 & 0.944 & 0.944 & 0.760 & 29 & 0 & 0.935 \\
-\textit{exportera} & 149 & 0.946 & 0.972 & 0.972 & 0.518 & 8 & 0 & 0.982 \\
-\hline
-All words & 1,983 & 0.356 & 0.480 & 0.472 & 0.536 & 1,154 & 7 & \textbf{0.607} \\
-\hline
-\end{tabular}
-\caption{Per-word results on held-out words (P2, out-of-fold), hardest first. \metric{}, AUC, FP and FN refer to the XLM-R pipeline (S9); All-1 is the F1 of predicting every usage positive; LLM is the \metric{} of the final zero-shot system (Qwen-14B, global threshold). The last row gives pooled counts and per-word means.}
+\caption{Per-word \metric{} on held-out words: all-positive, the XLM-R pipeline (S9) and the final LLM system. Pos.\ is the positive rate.}
 \label{tab:perword}
-\end{table*}
+\end{table}
 
 %====================================================================
 \section{Results}
 
-\subsection{Main Results}
-Table~\ref{tab:main} reports performance under the word-grouped protocol. Three findings emerge.
+\paragraph{Unseen words are the bottleneck.}
+Under P2 the base model V0 reaches only 0.164, far below all-positive (0.472), and every single model has a per-word AUC between 0.476 and 0.513, i.e.\ chance (Table~\ref{tab:main}). Only word-class weighting (V4, 0.220) clearly beats seed noise, and it does so by shifting the decision boundary, not by ranking better (AUC 0.484). On P1 six of the seven variants reach 0.59--0.63: random splits overestimate F1 by more than 0.4.
 
-\paragraph{Finding 1: unseen words are the bottleneck.}
-Under P2 the base model V0 reaches only 0.164 \metric{} (0.147 and 0.181 per seed), far below the all-positive baseline of 0.472, with a mean per-word AUC of 0.504, i.e.\ chance. All single models lie between 0.476 and 0.513 AUC, so none ranks usages of unseen words better than chance. Word-class weighting (V4) is the only single change that exceeds seed noise: 0.220 (standard deviation 0.003), above V0 on both seeds (+0.057 on average). Its AUC (0.484) is no better, so the gain reflects a shifted decision boundary, not better ranking.
+\paragraph{Temporal inputs do not help.}
+V1 and V2 score the same as V0 (0.165 and 0.164), and adding the year to V4 lowers F1 to 0.174. The year is informative \emph{within} a word, but its direction differs between words (correlation from $-0.31$ to $+0.26$), so a word-agnostic time signal has little to learn.
 
-\paragraph{Finding 2: temporal inputs do not help.}
-V1 and V2 score 0.165 and 0.164 versus 0.164 for V0 (AUC 0.513 and 0.494 versus 0.504), and each beats V0 on only one of two seeds (V1: +0.030, $-$0.027; V2: $-$0.019, +0.021), within V0's seed spread. The year is informative but word-specific: within a word, the year alone has a mean $|\mathrm{AUC}-0.5|$ of 0.136, yet its direction differs between words (correlation $\rho$ from $-0.31$ to $+0.26$). A word-agnostic time signal therefore has little to learn, and adding the year to V4 lowers \metric{} from 0.220 to 0.174 (V7). A text-free temporal classifier reaches 0.332 on unseen words, and 0.401 even on seen words with a word-specific period prior, both below all-positive. On P1 the temporal variants are slightly above V0 (0.617 and 0.627 versus 0.600), consistent with word-specific time priors learnable on seen words.
+\paragraph{Optimization works only through the threshold.}
+Seed averaging and ensembling add nothing. The stacker raises AUC to 0.536 and, with a cross-fitted threshold of 0.15, reaches 0.480. That is +0.334 over V0, but only +0.008 over all-positive (CI [0.000, 0.020]): the low threshold makes it predict almost every usage positive, so it ties all-positive on eight of ten words (Table~\ref{tab:perword}).
 
-\paragraph{Finding 3: optimization raises F1 through the threshold.}
-Seed averaging adds little (V4: 0.224 to 0.227), the all-variant ensemble (0.153) is worse than V4 alone, and smoothing has no effect (Table~\ref{tab:pipeline}). A global threshold alone lifts V4 to 0.300 (cross-fitted threshold 0.05) without changing AUC (0.497). The stacker raises AUC to 0.536, our best, but gives only 0.074 at threshold 0.5; with a cross-fitted threshold of 0.15 it reaches 0.480. This improves over V0 by +0.334 (paired word-bootstrap 95\% CI [0.153, 0.543], 9 of 10 words) but exceeds the all-positive baseline by only +0.008 (CI [0.000, 0.020], 2 of 10 words: \textit{fröken}, \textit{motiv}). Per-word F1 correlates 0.99 with the word's positive rate but only 0.20 with its AUC, and a random split overestimates F1 by 0.41--0.46 for six of seven variants (Table~\ref{tab:main}).
+\paragraph{Zero-shot LLM judgments rank unseen words well.}
+The LLM scores are the first to rank usages clearly above chance: per-word AUC is 0.700 (7B) and 0.804 (14B), against at most 0.536 for the trained pipeline and 0.579/0.622 for NLI and the reranker. The untuned rule $z>0$ is too strict for positive-class F1: only 43\% of usages are predicted positive, scoring 0.486. A global threshold fitted on held-out words reaches 0.607, +0.135 over all-positive (CI [0.018, 0.263]). That threshold lies between $-27$ and $-18$ across folds, so a usage is labelled 0 only when the model is confident it is not a match. The 14B model alone beats the ensemble, and adding NLI or reranker scores lowers AUC. On the development leaderboard the submission scores 0.61, matching our replica of the official scorer (0.6067).
 
-\paragraph{Finding 4: zero-shot LLM judgments rank unseen words well.}
-Table~\ref{tab:llm} shows that the LLM scores are the first to rank usages of unseen words clearly above chance: mean per-word AUC 0.700 (7B) and 0.804 (14B), against at most 0.536 for the trained pipeline and 0.579/0.622 for the zero-shot NLI model and reranker. The untuned rule $z>0$ is too strict for the positive-class metric (43\% predicted positive, 0.486). A global threshold fitted on held-out words (between $-27$ and $-18$ across folds, i.e.\ a usage is rejected only when the model is very confident) reaches 0.607, +0.135 over all-positive (word-bootstrap 95\% CI [0.018, 0.263]), improving 9 of 10 words. The 14B model alone beats the 7B+14B ensemble, and adding the reranker or NLI scores lowers AUC (0.741--0.743). On the official development leaderboard the submission scores 0.61, matching our replica of the scorer (0.6067).
-
-\subsection{Fine-Grained Breakdown}
-Table~\ref{tab:perword} shows that the final system predicts ``positive'' for almost every usage: false positives equal the number of negatives for eight of ten words, and the only false negatives (7) occur for \textit{motiv}. It therefore ties the all-positive baseline on eight words, and its +0.008 gain comes entirely from \textit{fröken} (0.146 versus 0.109) and \textit{motiv} (0.354 versus 0.308). \metric{} is governed by each word's positive rate: lowest for \textit{herre} (7\% positive, 0.132) and \textit{fröken} (6\%, 0.146), highest for \textit{exportera} (95\%, 0.972) and \textit{fru} (89\%, 0.944). AUC is below chance for \textit{dumpa}, \textit{kvinna} and \textit{fröken} (0.365--0.424), but \textit{fru} (0.760), \textit{herre} (0.716) and \textit{motiv} (0.648) show a ranking signal that the low threshold does not exploit. The LLM system (last column) gains most where the XLM-R pipeline ties the all-positive baseline: \textit{motiv} (0.308 to 0.860), \textit{suga} (0.314 to 0.756) and \textit{herre} (0.132 to 0.410). It is slightly below all-positive only for \textit{fru} (0.935 versus 0.944), and it barely helps \textit{fröken} (0.116), whose 10 positives out of 174 are hard to separate.
-
-\subsection{Additional Analysis}
-\paragraph{Frozen embeddings.}
-On P1, a Linear SVM on frozen LaBSE target-token embeddings reaches 0.697 \metric{}, above mE5-large sentence--definition interaction features with an MLP (0.639) and cosine-similarity features (0.523). Under leave-one-word-out validation, however, LaBSE target-token performance collapses to 0.223 and all twelve frozen-embedding configurations score between 0.166 and 0.316, below the all-positive reference (0.472), so target-only representations rely on word-specific label priors. Usage--definition cosine similarity reaches a per-word AUC of only 0.56--0.59.
-
-\paragraph{XLM-R input formats.}
-In 3-seed P1 ablations (5 epochs, last-epoch \metric{}), most input-format effects are smaller than seed noise (0.05--0.07 across seeds). With the definition, special target markers (0.541) are +0.015 above no marker, 0.012 below text delimiters, and sentence-first is +0.008 above definition-first. Omitting the definition scores highest on P1 (0.617), which we attribute to memorizing per-word sense priors (not evaluated under P2); we keep the definition because the label is defined relative to it.
+\paragraph{Per word.}
+The LLM system improves 9 of 10 words (Table~\ref{tab:perword}). The largest gains are on words where XLM-R only ties all-positive: \textit{motiv} (0.31 to 0.86), \textit{suga} (0.31 to 0.76) and \textit{herre} (0.13 to 0.41). It is slightly below all-positive only on \textit{fru}, and it barely helps \textit{fröken} (10 positives out of 174).
 
 %====================================================================
-\section{Analysis and Discussion}
+\section{Discussion}
 
-\paragraph{Qualitative error patterns.}
-The most confident errors show word-level rather than usage-level decisions. All six most confident false positives are 1912--1914 usages of \textit{herre} (e.g.\ \textit{herrarna}) predicted at $p=0.88$ although the sense hypothesis (a man of high social standing) does not hold, since many simply mean ``men''. All six most confident false negatives are 2019--2023 usages of \textit{motiv} predicted at $p\approx0.14$ although the artistic-subject sense is present. Near-constant probabilities within each group indicate a strong word and period prior.
-
-\paragraph{Metric trade-offs.}
-F1 gains come mainly from the threshold, not from ranking: 0.05 lifts V4 from 0.227 to 0.300 and 0.15 with the stacker reaches 0.480. Such low thresholds trade precision for recall and push predictions toward the all-positive solution, which explains why the pipeline lands within 0.01 of that baseline. Under positive-class F1 the all-positive solution is a strong floor, so a scorer only helps once its within-word ranking is good enough to reject negatives without losing positives. The LLM scores (AUC 0.80) clear this bar; the trained scorers (AUC $\leq$0.54) do not. An early submission tuned for macro F1 instead scored 0.27--0.31 on the leaderboard, because it predicted far too many negatives for this metric.
+Under positive-class F1, all-positive is a strong floor. A scorer helps only if its within-word ranking is good enough to reject negatives without losing positives. The LLM scores (AUC 0.80) clear this bar; the trained scorers (AUC $\leq$0.54) do not. Their errors are word-level, not usage-level: the most confident XLM-R false positives are 1912--1914 usages of \textit{herre} that simply mean ``men'' (all at $p=0.88$), and the most confident false negatives are recent usages of \textit{motiv} in the artistic sense (all at $p\approx0.14$). The metric also matters for model selection: our first submissions were tuned for macro F1, predicted too many negatives and scored 0.27--0.31 on the leaderboard.
 
 %====================================================================
 \section{Conclusion}
 
-We presented Squid's system for SemEval-2027 Task~3, Subtask~2. Generalizing to unseen words is the main difficulty. A fine-tuned XLM-R pipeline with temporal inputs, imbalance handling and cross-fitted optimization reaches only 0.480 \metric{} on held-out words, 0.008 above the all-positive baseline, because its per-word ranking stays near chance. Zero-shot yes/no judgments from Qwen2.5-14B-Instruct, with a threshold fitted on held-out words, raise per-word AUC to 0.804 and \metric{} to 0.607 (0.61 on the development leaderboard). Future work will test larger LLMs and prompt variants, evaluate the other five languages, and submit to the official test phase in January 2027.
+Generalizing to unseen words is the main difficulty in Subtask~2. A fine-tuned XLM-R pipeline with temporal inputs, imbalance handling and cross-fitted optimization reaches 0.480, barely above all-positive. Zero-shot judgments from Qwen2.5-14B-Instruct, with a threshold fitted on held-out words, reach 0.607 on unseen words and 0.61 on the development leaderboard. Next we will test larger LLMs and prompt variants, evaluate the other five languages, and submit to the test phase in January 2027.
 
 %====================================================================
 \section*{Limitations}
 
-Variant, pipeline and LLM-rule selection use the same out-of-fold predictions (the final system is the best of 31 candidates), so headline numbers are mildly optimistic. Only 10 Swedish words are labelled (two held-out words per fold), so confidence intervals are wide. The development leaderboard uses the released labels and therefore does not measure generalization; we report no official test result (evaluation data is released in January 2027). The LLM prompt was not tuned, and it was evaluated only on Swedish, although the test set also covers five other languages. The LLM is far more expensive at inference time than XLM-R (about 2.5 seconds per usage for the 14B model on a T4).
+The final system is the best of 31 candidates selected on the same out-of-fold predictions, and only 10 words are labelled, so the headline number is mildly optimistic and its confidence interval is wide. The development leaderboard uses the released labels, and no official test result is reported yet. The prompt was not tuned and was evaluated only on Swedish. The 14B model is also far slower than XLM-R: about 2.5 seconds per usage on a T4.
 
 \section*{Ethics Statement}
 
-We use the official shared-task data under the organizers' terms, without access to hidden test labels; all models and tools are cited and used for academic evaluation only. The system is not intended for high-stakes deployment without further validation and bias auditing.
+We use the official shared-task data under the organizers' terms, without access to hidden test labels. All models and tools are cited and used for academic evaluation only.
 
 \section*{Declaration of AI Assistance}
 
-AI coding and writing assistants were used for implementation support and text editing. All experiments, code, metrics and scientific claims were verified by the authors, who take full responsibility for the paper.
-
-\section*{Acknowledgments}
-
-We thank the SemEval-2027 Task~3 organizers for designing the task and releasing the data.
+AI coding and writing assistants were used for implementation support and text editing. The authors verified all experiments, code, metrics and claims, and take full responsibility for the paper.
 
 %====================================================================
 \bibliography{custom}
@@ -258,11 +194,22 @@ We thank the SemEval-2027 Task~3 organizers for designing the task and releasing
 
 \section{Author Contributions}
 \label{app:contrib}
-Each author led one component and shared responsibility for experiments, analysis, writing and review; all authors contributed equally. Lobna Khalifa: data pipeline, TF-IDF baselines, metric. Sherifa Helmy: embeddings, similarity features, classifiers. Jowayria Hamdy: XLM-R input formats and fine-tuning. Rokayya Aly: temporal modeling, imbalance handling, optimization pipeline, scoring diagnostics and the zero-shot LLM system.
+Each author led one component and shared responsibility for experiments, analysis and writing.
+\begin{itemize}[leftmargin=*,itemsep=0pt,topsep=2pt]
+  \item Lobna Khalifa: data pipeline, TF-IDF baselines and the metric.
+  \item Sherifa Helmy: frozen embeddings, similarity features and classifiers.
+  \item Jowayria Hamdy: XLM-R input formats and fine-tuning.
+  \item Rokayya Aly: temporal modeling, imbalance handling, the optimization pipeline, scoring diagnostics and the LLM system.
+\end{itemize}
 
-\section{Reproducibility Notes}
+\section{Reproducibility}
 \label{app:repro}
-Code, result tables and run instructions are at \url{https://github.com/rokayyaaly/NLP_semeval3}. \texttt{notebooks/01\_full\_pipeline.ipynb} contains the four team components and the diagnostics; \texttt{notebooks/02\_llm\_improvement.ipynb} contains the final LLM system. Both run top to bottom on Kaggle with fixed seeds and folds, and cache their intermediate scores. The released XLM-R model is at \url{https://huggingface.co/Rokayya/xlmr-semeval2027-task3-subtask2-sv}.
+Code, result tables and instructions are at \url{https://github.com/rokayyaaly/NLP_semeval3}.
+\begin{itemize}[leftmargin=*,itemsep=0pt,topsep=2pt]
+  \item \texttt{notebooks/01\_full\_pipeline.ipynb} contains the team components.
+  \item \texttt{notebooks/02\_llm\_improvement.ipynb} contains the final system.
+\end{itemize}
+Both run on Kaggle with fixed seeds and folds. The XLM-R model is at \url{https://huggingface.co/Rokayya/xlmr-semeval2027-task3-subtask2-sv}.
 
 \section{Additional Baselines}
 \label{app:baselines}
@@ -283,7 +230,7 @@ XLM-R & marked sentence, no def. & 0.617 \\
 XLM-R final & 8 epochs, 3-seed avg.\ & 0.704 \\
 \hline
 \end{tabular}
-\caption{Baselines from the other team components on the random split (P1); XLM-R rows are 3-seed last-epoch means except the final row (probability average; single-run mean 0.652). Under leave-one-word-out validation, LaBSE target-token falls from 0.697 to 0.223.}
+\caption{Baselines on the random split (P1), where the same words occur in training and validation, so these scores are optimistic. Under leave-one-word-out validation, LaBSE target-token falls from 0.697 to 0.223, and all twelve frozen-embedding configurations score 0.166--0.316.}
 \label{tab:baselines}
 \end{table}
 
