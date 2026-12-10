@@ -1,7 +1,8 @@
 """Live demo of SenseTrack for the screen recording (press Enter to advance each step).
 
     $env:VERCEL_TOKEN = "<token>"        # only needed for the failure step (switching the model off/on)
-    python bonus/demo/demo.py
+    python bonus/demo/demo.py            # press Enter to advance each step
+    python bonus/demo/demo.py --auto     # runs every step by itself (best for recording)
 
 Steps: 1 health of all services  2 a prediction (model) and the same one again (cache)  3 live traffic ticker
 4 FAILURE TEST: model switched off on both deployments while traffic runs -> fallback answers, 0 errors
@@ -20,9 +21,16 @@ B, R, GRN, Y, C, X = "\033[1m", "\033[91m", "\033[92m", "\033[93m", "\033[96m", 
 os.system("")  # enable ANSI colours on Windows terminals
 
 
-def step(title):
-    input(f"\n{Y}--- press Enter: {title} ---{X}")
-    print(f"{B}{C}=== {title} ==={X}")
+AUTO = "--auto" in sys.argv
+BROWSER = os.getenv("NO_BROWSER") != "1"
+
+
+def step(title, pause=4):
+    if AUTO:
+        time.sleep(pause)
+    else:
+        input(f"\n{Y}--- press Enter: {title} ---{X}")
+    print(f"\n{B}{C}=== {title} ==={X}")
 
 
 def show(r):
@@ -31,6 +39,9 @@ def show(r):
 
 ITEM = {"word": "motiv", "text": "Konstnären valde ett ovanligt motiv för sin nya tavla.", "start": 30, "end": 35}
 
+if not os.getenv("VERCEL_TOKEN"):
+    print(f"{R}VERCEL_TOKEN is not set: the failure test (model off/on) will be skipped.{X}")
+    print('Set it first, with quotes:  $env:VERCEL_TOKEN = "vcp_..."')
 print(f"{B}SenseTrack live demo{X}  gateway: {G}")
 print("models:", ", ".join(sec["MODEL_URLS"]))
 
@@ -87,24 +98,28 @@ for _ in range(20):
 stop_tick = threading.Event()
 threading.Thread(target=ticker, args=(stop_tick,), daemon=True).start()
 print("Open the status page too:", G)
-webbrowser.open(G)
+if BROWSER:
+    webbrowser.open(G)
 
 deploy = [sys.executable, str(ROOT / "vercel" / "deploy_vercel.py"), "model"]
-step("4. FAILURE TEST: switch the model OFF on both deployments (redeploy with MODEL_ENABLED=0, ~1 min)")
+step("4. FAILURE TEST: switch the model OFF on both deployments (redeploy with MODEL_ENABLED=0, ~1 min)", pause=20)
 if not os.getenv("VERCEL_TOKEN"):
     print(f"{R}VERCEL_TOKEN is not set: cannot switch the model off.{X}")
 else:
     subprocess.run(deploy + ["--off"])
     print(f"{R}{B}Models are OFF. Watch: fallback answers replace model answers, errors stay 0; status page shows DOWN.{X}")
+    print("(the redeploy goes live within ~30 s)")
 
-step("5. Switch the model back ON")
+step("5. Switch the model back ON", pause=45)
 if os.getenv("VERCEL_TOKEN"):
     subprocess.run(deploy + ["--on"])
-    print(f"{GRN}{B}Models are ON. Within ~15 s (circuit-breaker cool-down) answers come from the model again.{X}")
+    print(f"{GRN}{B}Models are ON. Within ~30 s (redeploy + circuit-breaker cool-down) answers come from the model again.{X}")
 
-step("6. Stop traffic and show the load-test results")
+step("6. Stop traffic and show the load-test results", pause=50)
 running.clear(); stop_tick.set()
 res = sorted((ROOT / "loadtest" / "results").glob("*/*.png"))
 for p in res:
-    print("opening", p.relative_to(ROOT)); webbrowser.open(p.as_uri())
+    print("opening", p.relative_to(ROOT))
+    if BROWSER:
+        webbrowser.open(p.as_uri())
 print(f"\n{B}Demo finished.{X} After the presentation: python bonus/vercel/deploy_vercel.py teardown")
