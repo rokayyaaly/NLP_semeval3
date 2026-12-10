@@ -3,7 +3,7 @@
 NLP Final Project (Fall 2026), Faculty of Computers and Data Science, Alexandria University.
 Team **Squid**: Lobna Khalifa, Sherifa Helmy, Jowayria Hamdy, Rokayya Aly.
 
-**Best development-phase score on Codabench: 0.61.** It comes from zero-shot sense judgments by `Qwen2.5-14B-Instruct` with a threshold tuned on held-out words (notebook 02). On the same leaderboard, the all-1 baseline scores 0.47.
+**Best development-phase score on Codabench: 0.61.** It comes from zero-shot sense judgments by `Qwen2.5-14B-Instruct` with a threshold tuned on held-out words (notebook 02).
 
 | Resource | Link |
 |---|---|
