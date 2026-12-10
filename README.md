@@ -10,7 +10,6 @@ Team **Squid**: Lobna Khalifa, Sherifa Helmy, Jowayria Hamdy, Rokayya Aly.
 | Code | this repository |
 | Fine-tuned XLM-R model | https://huggingface.co/Rokayya/xlmr-semeval2027-task3-subtask2-sv |
 | System paper (PDF, 5 pages) | [`paper/paper.pdf`](paper/paper.pdf) (LaTeX sources: [`paper/main.tex`](paper/main.tex)) |
-| Assignment and bonus specifications | [`docs/`](docs/) |
 | Bonus: cloud deployment and startup design (Dalala) | [`bonus/`](bonus/) |
 
 ## The task
@@ -42,7 +41,6 @@ results/
   llm_improvement_per_word.csv    # notebook 02: per-word F1 of the selected system vs. all-1
   partV_unseen_word_cv.csv        # notebook 01, Part V: all systems under word-grouped CV (Codabench metric)
 paper/                       # system paper: paper.pdf + LaTeX sources
-docs/                        # assignment and bonus specifications (PDF)
 bonus/                       # bonus: deployed API (gateway + model replicas), load tests, design document
 requirements.txt
 ```

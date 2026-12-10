@@ -44,3 +44,6 @@ bonus/vercel/.build/
 
 # raw load-test data is ours (no SemEval data)
 !bonus/loadtest/results/**/*.jsonl
+
+# course specifications (kept locally, not published)
+docs/
