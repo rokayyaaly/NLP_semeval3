@@ -29,6 +29,13 @@ Predict `1` if the usage expresses that sense, otherwise `0`.
 
 The task's GitHub [`evaluation.py`](https://github.com/ChangeIsKey/semeval2027-task3/blob/main/evaluation.py) uses `average="macro"`. Both notebooks have a single switch, `F1_AVERAGE` (default `"binary"`, the Codabench metric). Both also score every submission ZIP with a local replica of the official scorer before upload.
 
+**Saved notebook outputs.** The outputs saved in notebook 01 come from one earlier Kaggle run, and that run is not on a single metric:
+- **Parts I, III and IV** computed per-word macro F1.
+- **Part II** computed positive-class F1.
+- **Part V** has no saved outputs; its results are in `results/`.
+
+The paper and this README use positive-class F1 throughout. The note at the top of notebook 01 gives the details. Re-running the notebook with its defaults recomputes everything under positive-class F1.
+
 ## Repository layout
 
 ```
@@ -131,10 +138,12 @@ The full table is in [`results/partV_unseen_word_cv.csv`](results/partV_unseen_w
 
 On the random 80/20 split (P1), the same words appear in training and validation. Scores there are much higher than on unseen words:
 
-| Model | Random split (P1, macro F1) | Unseen words |
+| Model | Random split (P1) | Unseen words |
 |---|---|---|
 | LaBSE target token + SVM | 0.697 | 0.223 (leave-one-word-out) |
-| XLM-R final (3-seed probability average) | 0.70 | 0.31 (word-grouped CV, macro F1) |
+| XLM-R, base configuration (V0, 2-seed mean) | 0.600 | 0.164 (word-grouped CV) |
+
+All numbers are positive-class F1, as in the paper (Table 1 and Appendix C).
 
 P1 numbers therefore measure memorisation of the 10 words, not the test condition. We report them only as an upper reference.
 

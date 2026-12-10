@@ -245,7 +245,7 @@ Code, result tables and instructions are at \url{https://github.com/rokayyaaly/N
   \item \texttt{notebooks/01\_full\_pipeline.ipynb} contains the team components.
   \item \texttt{notebooks/02\_llm\_improvement.ipynb} contains the final system.
 \end{itemize}
-Both run on Kaggle with fixed seeds and folds. The XLM-R model is at \url{https://huggingface.co/Rokayya/xlmr-semeval2027-task3-subtask2-sv}.
+Both run on Kaggle with fixed seeds and folds. All scores in this paper are positive-class F1. The outputs saved in notebook~01 come from one earlier run that used per-word macro F1 in Parts I, III and IV, so they differ from the numbers reported here. Re-running the notebook with its default setting recomputes them under positive-class F1. The XLM-R model is at \url{https://huggingface.co/Rokayya/xlmr-semeval2027-task3-subtask2-sv}.
 
 \section{Additional Baselines}
 \label{app:baselines}
