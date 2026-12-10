@@ -61,35 +61,47 @@ Lexical semantic change has been studied in earlier shared tasks \citep{schlecht
 %====================================================================
 \section{Task and Data}
 
-Each instance has a word $w$, a sentence with a marked target, a definition $d$, a date and a label $y \in \{0,1\}$. Systems are ranked by \metric{}, the mean over words of the positive-class F1; we also report mean per-word ROC-AUC. Only Swedish is labelled in the released data: 1,983 usages of 10 words (35.6\% positive), one definition per word, years 1880--2023 in ten periods. Positive rates range from 6\% to 95\% across words, so predicting every usage positive is a strong baseline (0.472).
+Each instance has a word $w$, a sentence with a marked target, a definition $d$, a date and a label $y \in \{0,1\}$. Systems are ranked by \metric{}, the mean over words of the positive-class F1; we also report mean per-word ROC-AUC. Only Swedish is labelled in the released data: 1,983 usages of 10 words (35.6\% positive), one definition per word, years 1880--2023 in ten periods. There are no missing labels, definitions or invalid spans. Our random split P1 has 1,586 training and 397 validation usages. Positive rates range from 6\% to 95\% across words, so predicting every usage positive is a strong baseline (0.472).
 
 %====================================================================
 \section{System Description}
 
 \subsection{Fine-Tuned XLM-R Pipeline}
-We fine-tune \texttt{xlm-roberta-base} \citep{conneau2020,wolf2020} on the pair (\texttt{word : sentence}, \texttt{definition}), with \texttt{<TGT>}/\texttt{</TGT>} around the target and a 300-character context window (no input is truncated at 256 tokens). Each variant changes one factor relative to the base model V0: V1 adds the year as text, V2 a period token, V3 a class-weighted loss, V4 within-word class-balanced weights, V5 minority oversampling, and V7 combines V1 and V4. The pipeline then averages V4 over two seeds, feeds it to a semantic+temporal stacker and applies a global threshold. All learned steps are cross-fitted over word groups.
+We fine-tune \texttt{xlm-roberta-base} \citep{conneau2020,wolf2020} on the pair (\texttt{word : sentence}, \texttt{definition}), with \texttt{<TGT>}/\texttt{</TGT>} around the target and a 300-character context window. Inputs average 84 tokens (95th percentile 141, maximum 196), so nothing is truncated at 256 tokens. A two-class classification head gives logits $\ell = f_\theta(x)$.
+
+Each variant changes one factor relative to the base model V0 and uses the same folds:
+\begin{itemize}[leftmargin=*,itemsep=0pt,topsep=2pt]
+  \item V1 adds the publication year as text, and V2 adds a period special token.
+  \item V3 uses a class-weighted loss.
+  \item V4 uses within-word class-balanced weights, $\mathcal{L}=\sum_i \omega_i\,\mathcal{L}_{\text{CE}}(\ell_i,y_i)$.
+  \item V5 oversamples the minority class in training.
+  \item V6 (language-balanced weights) is skipped, because only one language is labelled.
+  \item V7 combines V1 and V4.
+\end{itemize}
+
+The pipeline averages V4 probabilities over two seeds and feeds them to a semantic+temporal stacker. It then applies a global threshold, which is 0.15 in every fold when cross-fitted. Variant ensembling and label-free temporal smoothing were tried but did not help, so they are excluded (Table~\ref{tab:pipeline}). All learned steps are cross-fitted over word groups.
 
 \subsection{Final System: Zero-Shot LLM Judgments}
 \label{sec:llm}
-We prompt Qwen2.5-7B- and 14B-Instruct \citep{qwen2025}, loaded in 4-bit NF4 \citep{dettmers2023qlora}. The prompt gives the text (300 characters on each side of the target, which is marked \texttt{[[ ]]}), the target form, its lemma and the candidate meaning, and asks: ``Is the target word used with this meaning in the text? Answer with Yes or No only.'' A single forward pass gives the score $z=\log P(\textit{Yes})-\log P(\textit{No})$; nothing is generated and nothing is trained on task data.
+We prompt Qwen2.5-7B- and 14B-Instruct \citep{qwen2025}, loaded in 4-bit NF4 with fp16 compute \citep{dettmers2023qlora}. A system message casts the model as ``an expert lexicographer and historical linguist'' and warns that texts may be old and contain OCR errors. The user message gives the text (300 characters on each side of the target, which is marked \texttt{[[ ]]}), the target form, its lemma and the candidate meaning, and asks: ``Is the target word used with this meaning in the text? Answer with Yes or No only.'' A single forward pass gives the score $z=\log P(\textit{Yes})-\log P(\textit{No})$ at the first answer token. Nothing is generated, and no parameter is trained on task data.
 
-Candidate scores are each LLM, their ensemble (mean of per-word $z$-scores), and combinations with zero-shot NLI and reranker scores. Each is paired with a decision rule:
+Candidate scores are each LLM, their ensemble (mean of per-word $z$-scores), and combinations with zero-shot NLI (mDeBERTa-v3-base-xnli; \citealp{he2023debertav3}) and reranker scores (bge-reranker-v2-m3; \citealp{chen2024bge}). Each is paired with a decision rule:
 \begin{itemize}[leftmargin=*,itemsep=0pt,topsep=2pt]
   \item $z>0$;
   \item a global threshold on $z$;
   \item a per-word $z$ threshold;
   \item a per-word rank drop, which labels the lowest fraction of each word 0;
   \item a prevalence-gated rank drop;
-  \item expected-F1 decoding, which labels the top-$k$ usages of each word, with $k$ maximizing the expected F1 under calibrated probabilities.
+  \item expected-F1 decoding. Scores are calibrated into probabilities $q$, and the top-$k$ usages of each word are labelled 1, with $k$ maximizing $2\sum_{\text{top-}k}q/(k+\sum q)$.
 \end{itemize}
-Every parameter is fitted on held-out \emph{words} only, using the P2 folds, and the best of 31 candidates is selected, all-positive included.
+Every parameter is fitted on held-out \emph{words} only, using the P2 folds, and the best of 31 candidates is selected, all-positive included. For the test phase, the selected rule is refitted on all ten words and applied to the new words.
 
 %====================================================================
 \section{Experimental Setup}
 
 \textbf{P1} is a random stratified 80/20 split; its validation words also occur in training. \textbf{P2} is word-grouped 5-fold cross-validation (two held-out words per fold), so every prediction is for an unseen word. All decisions use P2.
 
-XLM-R uses AdamW \citep{loshchilov2019}, batch size 16, learning rate $2\times10^{-5}$, 8 epochs and seeds 42/43; the values were chosen on P1. LLM scoring is deterministic and runs on two Kaggle T4 GPUs, taking 41 minutes (7B) and 84 minutes (14B) for the 1,983 usages. We use PyTorch \citep{paszke2019}, Transformers \citep{wolf2020} and scikit-learn \citep{pedregosa2011}. Confidence intervals come from a paired bootstrap over words. Appendix~\ref{app:baselines} lists TF-IDF and frozen-embedding baselines.
+XLM-R uses AdamW \citep{loshchilov2019,kingma2015} with batch size 16, weight decay 0.01, warmup ratio 0.1, learning rate $2\times10^{-5}$ and 8 epochs. These values were chosen on P1 by a staged search (input format, then learning rate and batch size, then length and epochs). P2 uses seeds 42 and 43. On one T4, a P2 fold takes about 3 minutes, and the whole XLM-R pipeline about 6.8 hours. LLM scoring is deterministic and runs on two Kaggle T4 GPUs, taking 41 minutes (7B) and 84 minutes (14B) for the 1,983 usages. We use PyTorch \citep{paszke2019}, Transformers \citep{wolf2020} and scikit-learn \citep{pedregosa2011}. Confidence intervals come from a paired bootstrap over words. Appendix~\ref{app:baselines} lists TF-IDF and frozen-embedding baselines.
 
 %====================================================================
 \begin{table}[t]
@@ -123,6 +135,25 @@ Qwen-14B, gated drop & 0.587 & 0.804 & -- \\
 
 \begin{table}[t]
 \centering\small
+\begin{tabular}{lcc}
+\hline
+\textbf{Stage} & \textbf{\metric{}} & \textbf{AUC} \\
+\hline
+S2 V4, single seed & 0.224 & 0.483 \\
+S3 V4, seed average & 0.227 & 0.497 \\
+S4 all-variant ensemble & 0.153 & 0.501 \\
+S5 S3 + temporal smoothing & 0.227 & 0.497 \\
+S6 S3 + global threshold & 0.300 & 0.497 \\
+S8 stacker (semantic+temporal) & 0.074 & 0.536 \\
+S9 stacker + global threshold & 0.480 & 0.536 \\
+\hline
+\end{tabular}
+\caption{XLM-R optimization pipeline on out-of-fold predictions; every learned step is cross-fitted over held-out words. Smoothing strength was zero in all folds; the thresholds are 0.05 (S6) and 0.15 (S9).}
+\label{tab:pipeline}
+\end{table}
+
+\begin{table}[t]
+\centering\small
 \begin{tabular}{lcccc}
 \hline
 \textbf{Word} & \textbf{Pos.} & \textbf{All-1} & \textbf{XLM-R} & \textbf{LLM} \\
@@ -149,13 +180,13 @@ Mean & 0.36 & 0.472 & 0.480 & \textbf{0.607} \\
 \section{Results}
 
 \paragraph{Unseen words are the bottleneck.}
-Under P2 the base model V0 reaches only 0.164, far below all-positive (0.472), and every single model has a per-word AUC between 0.476 and 0.513, i.e.\ chance (Table~\ref{tab:main}). Only word-class weighting (V4, 0.220) clearly beats seed noise, and it does so by shifting the decision boundary, not by ranking better (AUC 0.484). On P1 six of the seven variants reach 0.59--0.63: random splits overestimate F1 by more than 0.4.
+Under P2 the base model V0 reaches only 0.164 (0.147 and 0.181 for the two seeds), far below all-positive (0.472), and every single model has a per-word AUC between 0.476 and 0.513, i.e.\ chance (Table~\ref{tab:main}). Only word-class weighting (V4, 0.220) clearly beats seed noise, and it does so by shifting the decision boundary, not by ranking better (AUC 0.484). On P1 six of the seven variants reach 0.59--0.63: random splits overestimate F1 by more than 0.4.
 
 \paragraph{Temporal inputs do not help.}
-V1 and V2 score the same as V0 (0.165 and 0.164), and adding the year to V4 lowers F1 to 0.174. The year is informative \emph{within} a word, but its direction differs between words (correlation from $-0.31$ to $+0.26$), so a word-agnostic time signal has little to learn.
+V1 and V2 score the same as V0 (0.165 and 0.164), and adding the year to V4 lowers F1 to 0.174. The year is informative \emph{within} a word, but its direction differs between words (correlation from $-0.31$ to $+0.26$), so a word-agnostic time signal has little to learn. A text-free temporal classifier reaches 0.332 on unseen words, and 0.401 even on seen words with a word-specific period prior. Both are below all-positive.
 
 \paragraph{Optimization works only through the threshold.}
-Seed averaging and ensembling add nothing. The stacker raises AUC to 0.536 and, with a cross-fitted threshold of 0.15, reaches 0.480. That is +0.334 over V0, but only +0.008 over all-positive (CI [0.000, 0.020]): the low threshold makes it predict almost every usage positive, so it ties all-positive on eight of ten words (Table~\ref{tab:perword}).
+Seed averaging adds little (0.224 to 0.227), the all-variant ensemble is worse (0.153), and smoothing has no effect (Table~\ref{tab:pipeline}). A global threshold alone lifts V4 to 0.300 without changing AUC. The stacker raises AUC to 0.536 but gives only 0.074 at threshold 0.5. With a cross-fitted threshold of 0.15 it reaches 0.480. That is +0.334 over V0, but only +0.008 over all-positive (CI [0.000, 0.020]): the low threshold makes it predict almost every usage positive, so it ties all-positive on eight of ten words (Table~\ref{tab:perword}). Across words, its F1 correlates 0.99 with the positive rate but only 0.20 with AUC.
 
 \paragraph{Zero-shot LLM judgments rank unseen words well.}
 The LLM scores are the first to rank usages clearly above chance: per-word AUC is 0.700 (7B) and 0.804 (14B), against at most 0.536 for the trained pipeline and 0.579/0.622 for NLI and the reranker. The untuned rule $z>0$ is too strict for positive-class F1: only 43\% of usages are predicted positive, scoring 0.486. A global threshold fitted on held-out words reaches 0.607, +0.135 over all-positive (CI [0.018, 0.263]). That threshold lies between $-27$ and $-18$ across folds, so a usage is labelled 0 only when the model is confident it is not a match. The 14B model alone beats the ensemble, and adding NLI or reranker scores lowers AUC. On the development leaderboard the submission scores 0.61, matching our replica of the official scorer (0.6067).
@@ -163,10 +194,15 @@ The LLM scores are the first to rank usages clearly above chance: per-word AUC i
 \paragraph{Per word.}
 The LLM system improves 9 of 10 words (Table~\ref{tab:perword}). The largest gains are on words where XLM-R only ties all-positive: \textit{motiv} (0.31 to 0.86), \textit{suga} (0.31 to 0.76) and \textit{herre} (0.13 to 0.41). It is slightly below all-positive only on \textit{fru}, and it barely helps \textit{fröken} (10 positives out of 174).
 
+\paragraph{Frozen embeddings and input formats.}
+On P1, a linear SVM on frozen LaBSE target-token embeddings reaches 0.697, above mE5-large interaction features with an MLP (0.639). Under leave-one-word-out validation, however, LaBSE falls to 0.223, and all twelve frozen-embedding configurations score 0.166--0.316, below all-positive. Usage--definition cosine similarity reaches a per-word AUC of only 0.56--0.59.
+
+In 3-seed P1 ablations, most XLM-R input-format effects are smaller than seed noise (0.05--0.07). Omitting the definition scores highest on P1 (0.617), which we attribute to memorizing per-word sense priors. We keep the definition, because the label is defined relative to it.
+
 %====================================================================
 \section{Discussion}
 
-Under positive-class F1, all-positive is a strong floor. A scorer helps only if its within-word ranking is good enough to reject negatives without losing positives. The LLM scores (AUC 0.80) clear this bar; the trained scorers (AUC $\leq$0.54) do not. Their errors are word-level, not usage-level: the most confident XLM-R false positives are 1912--1914 usages of \textit{herre} that simply mean ``men'' (all at $p=0.88$), and the most confident false negatives are recent usages of \textit{motiv} in the artistic sense (all at $p\approx0.14$). The metric also matters for model selection: our first submissions were tuned for macro F1, predicted too many negatives and scored 0.27--0.31 on the leaderboard.
+Under positive-class F1, all-positive is a strong floor. A scorer helps only if its within-word ranking is good enough to reject negatives without losing positives. The LLM scores (AUC 0.80) clear this bar; the trained scorers (AUC $\leq$0.54) do not. Their errors are word-level, not usage-level. All six most confident XLM-R false positives are 1912--1914 usages of \textit{herre} (e.g.\ \textit{herrarna}), predicted at $p=0.88$. The hypothesis there is ``a man of high social standing'', but many of these usages simply mean ``men''. All six most confident false negatives are 2019--2023 usages of \textit{motiv} in the artistic-subject sense, predicted at $p\approx0.14$. Near-constant probabilities within each group show that XLM-R learns a word-and-period prior. The LLM instead judges each usage against the definition, which is exactly what unseen words require. The metric also matters for model selection: our first submissions were tuned for macro F1, predicted too many negatives and scored 0.27--0.31 on the leaderboard.
 
 %====================================================================
 \section{Conclusion}
