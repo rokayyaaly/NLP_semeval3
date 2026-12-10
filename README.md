@@ -3,7 +3,7 @@
 NLP Final Project (Fall 2026), Faculty of Computers and Data Science, Alexandria University.
 Team **Squid**: Lobna Khalifa, Sherifa Helmy, Jowayria Hamdy, Rokayya Aly.
 
-**Best development-phase score on Codabench: 0.61.** It comes from zero-shot LLM sense judgments (notebook 02). On the same leaderboard, the all-1 baseline scores 0.47.
+**Best development-phase score on Codabench: 0.61.** It comes from zero-shot sense judgments by `Qwen2.5-14B-Instruct` with a threshold tuned on held-out words (notebook 02). On the same leaderboard, the all-1 baseline scores 0.47.
 
 | Resource | Link |
 |---|---|
@@ -34,9 +34,11 @@ The task's GitHub [`evaluation.py`](https://github.com/ChangeIsKey/semeval2027-t
 ```
 notebooks/
   01_full_pipeline.ipynb     # Parts I-V: baselines, embeddings, XLM-R fine-tuning, temporal modelling, diagnostics
-  02_llm_improvement.ipynb   # final system: zero-shot LLM yes/no scores + cross-fitted decision rule
+  02_llm_improvement.ipynb   # final system: zero-shot LLM yes/no scores + cross-fitted decision rule (with the outputs of the 0.61 run)
 results/
   codabench_dev_submissions.csv   # every development-phase submission and its Codabench score
+  llm_improvement_systems.csv     # notebook 02: all 31 candidate systems under word-grouped cross-fitting
+  llm_improvement_per_word.csv    # notebook 02: per-word F1 of the selected system vs. all-1
   partV_unseen_word_cv.csv        # notebook 01, Part V: all systems under word-grouped CV (Codabench metric)
 paper/                       # LaTeX sources of the system paper
 docs/                        # assignment and bonus specifications (PDF)
@@ -78,6 +80,8 @@ Notebook 02 replaces the trained scorers with instruction-tuned LLMs, which are 
    - **expected-F1 decoding.** Scores are calibrated into probabilities. Then, within each word, the top-*k* usages are labelled 1, where *k* maximises the expected F1 `2·Σtop-k q / (k + Σq)`. Positive rates differ widely between words (from 6% to 95%), and this rule adapts to each word.
 4. **Honest selection.** Every rule parameter and calibration is fitted on held-out **words** only (word-grouped 5-fold cross-fitting). All-1 is always a candidate. The system with the best cross-fitted score is written to `submission_dev_LLM.zip`. For the test phase it is refitted on all development words and applied to the test words.
 
+**Selected system:** Qwen2.5-14B-Instruct scores with one global threshold on `log P(Yes) − log P(No)`. The threshold is about −18 to −27 across folds, so a usage is labelled 0 only when the model is very sure the answer is "No". About 60% of usages get label 1.
+
 ## Results
 
 ### Codabench development phase (official scorer)
@@ -90,6 +94,27 @@ Notebook 02 replaces the trained scorers with instruction-tuned LLMs, which are 
 | **`submission_dev_LLM.zip`** | **Zero-shot Qwen2.5 scores + cross-fitted decision rule (notebook 02)** | **0.61** |
 
 The first two submissions were tuned for macro F1. That predicts many zeros, which the positive-class metric penalises. Finding the metric mismatch and then improving the per-word ranking are the two steps from 0.27 to 0.61.
+
+### LLM system under word-grouped cross-fitting (notebook 02, Codabench metric)
+
+Every number is for words that were held out when the rule was fitted.
+
+| System | F1 on unseen words | Mean per-word AUC |
+|---|---|---|
+| **Qwen2.5-14B, global score threshold (selected)** | **0.6067** | 0.804 |
+| Qwen2.5-14B, prevalence-gated rank drop | 0.5872 | 0.804 |
+| LLM ensemble (7B + 14B), prevalence-gated rank drop | 0.5809 | 0.786 |
+| LLM ensemble + reranker, expected-F1 decoding | 0.5734 | 0.741 |
+| Qwen2.5-7B, global score threshold | 0.5105 | 0.700 |
+| Qwen2.5-14B, `P(Yes) > P(No)` (no tuning) | 0.4861 | 0.804 |
+| All-1 baseline | 0.4716 | 0.500 |
+| Reranker / NLI (zero-shot), best rule | 0.4716 | 0.622 / 0.579 |
+
+- **Replica check:** the official-scorer replica gives `submission_dev_LLM.zip` 0.6067. Codabench reported 0.61.
+- **Breadth of the gain:** compared with all-1, the selected system improves 9 of the 10 words. The mean gain is +0.135 F1, with a word-bootstrap 95% CI of [0.018, 0.263]. The largest gains are *motiv* (0.31 → 0.86), *suga* (0.31 → 0.76) and *herre* (0.13 → 0.41).
+- **Caveat:** the best of 31 candidates was chosen on only 10 words, so 0.61 is somewhat optimistic for the test words.
+
+Full tables: [`results/llm_improvement_systems.csv`](results/llm_improvement_systems.csv) and [`results/llm_improvement_per_word.csv`](results/llm_improvement_per_word.csv).
 
 ### Word-grouped cross-validation (notebook 01, Part V, Codabench metric)
 
@@ -130,7 +155,7 @@ Download the SemEval-2027 Task 3 train/dev data from the task page and arrange i
 
 Both notebooks search `/kaggle/input` recursively for these files. Outside Kaggle, set the environment variable `SEMEVAL_DATA_ROOT=<DATA_ROOT>`.
 
-### Notebook 02: final system (about 20–40 minutes)
+### Notebook 02: final system (about 2.5 hours on Kaggle T4 x2)
 
 1. On Kaggle, import `notebooks/02_llm_improvement.ipynb` (File → Import Notebook).
 2. Settings: Accelerator **GPU T4 x2**, Internet **On**.
@@ -142,6 +167,9 @@ Both notebooks search `/kaggle/input` recursively for these files. Outside Kaggl
    - `improvement_summary.json`;
    - the cached LLM scores.
 5. **Test phase:** set `TEST_ROOT` in the configuration cell to the test data folder and run again. This writes `submission_test_LLM.zip`.
+   - The dev LLM scores are cached in `llm_scores_*_dev.csv`. Attach the previous run's output, and only the test usages are scored.
+   - In our run, scoring the 1,983 dev usages took 41 minutes with the 7B model and 84 minutes with the 14B model.
+   - Set `LLM_MODELS` to only `qwen14b` to roughly halve the time; the 14B model is the one selected.
 
 ### Notebook 01: full team pipeline (about 7–9 hours on one T4)
 
@@ -197,7 +225,7 @@ print(f"P(usage expresses the hypothesised sense) = {p:.3f}")
 - **Removed numbers:** hard-coded comparison numbers from an earlier run are gone.
 - **Released model:** the final XLM-R checkpoint is exported to the Hugging Face Hub instead of being deleted.
 - **Portability:** Kaggle-only paths fall back to local folders (`SEMEVAL_DATA_ROOT`). The publish cells read tokens only from Kaggle Secrets and are non-fatal.
-- **New system:** zero-shot LLM scoring with expected-F1 decoding (notebook 02) raised the development score from 0.47 (all-1) to 0.61.
+- **New system:** zero-shot LLM scoring with cross-fitted decision rules (notebook 02) raised the development score from 0.47 (all-1) to 0.61.
 
 ## Author contributions
 
