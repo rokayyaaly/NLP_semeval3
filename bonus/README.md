@@ -1,6 +1,6 @@
-# Bonus: SenseTrack — cloud deployment and startup system design
+# Bonus: Sensus — cloud deployment and startup system design
 
-SenseTrack is a hypothetical startup. It tells dictionary publishers and archives which usages of a word express a given sense. The model from our SemEval system is the classifier inside its cloud pipeline.
+Sensus (Latin for "sense, meaning") is a hypothetical startup. Its live services keep the original project names (`sensetrack-*`). It tells dictionary publishers and archives which usages of a word express a given sense. The model from our SemEval system is the classifier inside its cloud pipeline.
 
 - **Design document:** [`design/design_document.tex`](design/design_document.tex), compiled as [`design/design_document.pdf`](design/design_document.pdf). It covers the architecture diagram, design decisions, failure handling, load-test results, cost and the business plan.
 - **Raw load-test data:** [`loadtest/results/`](loadtest/results/).

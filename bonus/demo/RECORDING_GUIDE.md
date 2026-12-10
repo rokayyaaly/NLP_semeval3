@@ -1,4 +1,4 @@
-# Recording the SenseTrack demo (about 5 minutes)
+# Recording the Sensus demo (about 5 minutes)
 
 The demo is a web dashboard ([`index.html`](index.html)) served by a small local server ([`server.py`](server.py)).
 - **What the server does:** it calls the live gateway on Vercel, generates the test traffic, and switches the model off and on.
@@ -21,7 +21,7 @@ A terminal version, [`demo.py`](demo.py), also exists (`python bonus/demo/demo.p
 
 | Time | Do | Say |
 |---|---|---|
-| 0:00 | Top of the page | "SenseTrack tells dictionary publishers whether a word in a text is used in a given sense. The classifier was trained on the SemEval-2027 Task 3 data, and it runs in the cloud on Vercel." |
+| 0:00 | Top of the page | "Sensus tells dictionary publishers whether a word in a text is used in a given sense. The classifier was trained on the SemEval-2027 Task 3 data, and it runs in the cloud on Vercel." |
 | 0:20 | **Live architecture** | "Clients call an API gateway in Frankfurt. The gateway checks keys and rate limits, caches answers, and calls one of two model services, in Frankfurt and Washington. If one fails it retries the other, and if both fail it answers with a fallback rule. All three are green: everything is up." |
 | 0:50 | **Try it**: click **Predict** | "A prediction: the probability of the sense, the decision threshold, which region answered and how long it took." |
 | 1:10 | Click **Same request again (cache)** | "The same request again comes from the gateway's cache, in well under a millisecond." |

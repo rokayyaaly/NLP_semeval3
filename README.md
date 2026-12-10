@@ -11,7 +11,7 @@ Team **Squid**: Lobna Khalifa, Sherifa Helmy, Jowayria Hamdy, Rokayya Aly.
 | Fine-tuned XLM-R model | https://huggingface.co/Rokayya/xlmr-semeval2027-task3-subtask2-sv |
 | System paper (PDF, 5 pages) | [`paper/paper.pdf`](paper/paper.pdf) (LaTeX sources: [`paper/main.tex`](paper/main.tex)) |
 | Assignment and bonus specifications | [`docs/`](docs/) |
-| Bonus: cloud deployment and startup design (SenseTrack) | [`bonus/`](bonus/) |
+| Bonus: cloud deployment and startup design (Sensus) | [`bonus/`](bonus/) |
 
 ## The task
 
