@@ -1,0 +1,5 @@
+locust>=2.32
+requests>=2.31
+pandas>=2.1
+matplotlib>=3.8
+huggingface_hub>=0.26

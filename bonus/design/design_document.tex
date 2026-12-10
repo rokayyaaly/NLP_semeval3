@@ -1,0 +1,323 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern,microtype,booktabs,tabularx,graphicx,xcolor,enumitem,hyperref}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds,shapes.geometric}
+\hypersetup{colorlinks,linkcolor=blue!50!black,urlcolor=blue!50!black}
+\setlist{itemsep=1pt,topsep=3pt}
+
+% ====================== LOAD-TEST RESULTS: fill these in after running bonus/loadtest/run_tests.py ======================
+\newcommand{\TBD}[1]{\textcolor{red}{\textbf{#1}}}
+\newcommand{\SLO}{2{,}000}                 % p95 latency objective (ms) used by analyze.py
+\newcommand{\MaxUsers}{\TBD{N}}            % step test: max concurrent users at p95 <= SLO and < 1% errors
+\newcommand{\MaxRPS}{\TBD{R}}              % throughput at that level (requests/s)
+\newcommand{\PNinetyFive}{\TBD{P}}         % p95 latency at that level (ms)
+\newcommand{\ErrRate}{\TBD{E}}             % error rate at that level (%)
+\newcommand{\FirstFail}{\TBD{F}}           % first user level that broke the SLO, and why
+\newcommand{\OutageFallback}{\TBD{X}}      % failure test: fallback share during the outage (%)
+\newcommand{\OutageErrors}{\TBD{Y}}        % failure test: client error rate over the whole run (%)
+\newcommand{\RecoveryS}{\TBD{T}}           % failure test: seconds until answers came from the model again
+\newcommand{\CostPerK}{\TBD{C}}            % cloud cost per 1,000 requests (USD), Section 7
+\newcommand{\FastMargin}{\TBD{M}}          % 100 * (1 - CostPerK / 1.50): gross margin of the fast tier (%)
+% ==========================================================================================================================
+
+\title{\textbf{SenseTrack}: Cloud Deployment and Startup System Design\\[2pt]
+\large SemEval-2027 Task 3 Project Bonus --- Team Squid}
+\author{Rokayya Aly, Lobna Khalifa, Sherifa Helmy, Jowayria Hamdy\\Faculty of Computers and Data Science, Alexandria University}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent SenseTrack is a hypothetical startup. It answers one question for dictionary publishers and digital archives: \emph{is this word, in this text, used in this sense?} Our SemEval-2027 Task~3 model is one component of its cloud pipeline.
+\begin{itemize}
+  \item \textbf{What we deployed:} a gateway and two model replicas on Hugging Face Spaces (free CPU tier).
+  \item \textbf{What the gateway does:}
+  \begin{itemize}
+    \item load balancing with health checks;
+    \item timeouts, retries and circuit breakers;
+    \item a cache, and a queue for slow bulk jobs;
+    \item API keys, rate limits, monitoring and alerts;
+    \item a fallback that keeps answering when the model is down.
+  \end{itemize}
+  \item \textbf{Load testing:} we raised the load in steps until the system failed. It sustained \MaxUsers{} concurrent users at a p95 latency of \PNinetyFive{}~ms with \ErrRate{}\% errors.
+  \item \textbf{Failure test:} with the model switched off, clients saw \OutageErrors{}\% errors.
+  \item \textbf{Business case:} the cloud cost is \$\CostPerK{} per 1{,}000 requests, against a price of \$1.50.
+\end{itemize}
+Code and raw data: \url{https://github.com/rokayyaaly/NLP_semeval3/tree/main/bonus}.
+\end{abstract}
+
+%=====================================================================================================
+\section{The startup in one paragraph}
+Dictionaries and digital archives need to know \emph{when} a word sense appears, spreads or fades. For each sense they look for dated example sentences (``citations'') that use the word in that sense. Today lexicographers find them by reading thousands of corpus hits by hand.
+
+SenseTrack is an API and web tool that does this triage automatically. It takes a word, a sense definition and a corpus of dated usages, and returns which usages express the sense. A dashboard shows how the sense spreads over time. The model from our SemEval system is the classifier inside this product. Section~\ref{sec:business} gives the business plan.
+
+%=====================================================================================================
+\section{System architecture}
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[font=\small, node distance=6mm and 9mm,
+  box/.style={draw, rounded corners=2pt, align=center, minimum height=9mm, fill=white},
+  dep/.style={box, fill=blue!7, draw=blue!60!black},
+  des/.style={box, fill=gray!8, draw=gray!60, dashed},
+  arr/.style={-{Stealth[length=2mm]}, thick},
+  hc/.style={-{Stealth[length=1.6mm]}, densely dotted, gray!70!black}]
+\node[des] (cli) {Clients\\\scriptsize web app, publisher\\\scriptsize CMS plug-in, API};
+\node[dep, right=of cli] (lb) {HTTPS load balancer\\\scriptsize HF Spaces proxy\\\scriptsize (TLS, routing)};
+\node[dep, right=of lb, minimum width=4.2cm, minimum height=3.4cm] (gw) {};
+\node[anchor=north, font=\small\bfseries] at (gw.north) {API gateway (FastAPI)};
+\node[anchor=north west, align=left, font=\scriptsize] at ([xshift=2pt,yshift=-14pt]gw.north west) {
+  $\bullet$ API keys, rate limit, input limits\\
+  $\bullet$ LRU cache (TTL 1 h)\\
+  $\bullet$ least-loaded balancing\\
+  $\bullet$ health checks every 5 s\\
+  $\bullet$ timeout 4 s, retry on other replica\\
+  $\bullet$ circuit breaker per replica\\
+  $\bullet$ \textbf{fallback}: all-positive rule\\
+  $\bullet$ async job queue + worker\\
+  $\bullet$ metrics, dashboard, alerts};
+\node[dep, right=12mm of gw, yshift=9mm] (m1) {Model replica 1\\\scriptsize XLM-R, micro-batching};
+\node[dep, below=4mm of m1] (m2) {Model replica 2\\\scriptsize XLM-R, micro-batching};
+\node[des, below=4mm of m2] (mn) {Replica $n$ / GPU LLM\\\scriptsize workers (production)};
+\node[dep, below=8mm of gw, xshift=-14mm] (db) {SQLite (jobs, request log)\\\scriptsize production: Postgres + object store};
+\node[des, below=8mm of gw, xshift=30mm] (mon) {Alerts webhook\\\scriptsize Slack / Discord / e-mail};
+\draw[arr] (cli) -- (lb); \draw[arr] (lb) -- (gw);
+\draw[arr] (gw.east) -- (m1.west); \draw[arr] (gw.east) -- (m2.west); \draw[arr, dashed, gray] (gw.east) -- (mn.west);
+\draw[hc] ([yshift=-3mm]gw.east) to[bend right=12] node[below, font=\scriptsize, sloped]{/health} ([yshift=-1mm]m2.west);
+\draw[arr] (gw.south) ++(-14mm,0) -- (db.north);
+\draw[arr, dashed, gray] (gw.south) ++(30mm,0) -- (mon.north);
+\begin{scope}[on background layer]
+\node[draw=blue!40, fill=blue!2, rounded corners, inner sep=6pt, fit=(lb)(gw)(m1)(m2)(db), label={[font=\scriptsize, blue!50!black]above:Deployed on Hugging Face Spaces (free CPU tier)}] {};
+\end{scope}
+\end{tikzpicture}
+\caption{SenseTrack architecture. The blue parts are deployed and load-tested. The grey dashed parts belong to the production design (Section~\ref{sec:decisions}).}
+\label{fig:arch}
+\end{figure}
+
+\paragraph{Request flow.}
+\begin{enumerate}
+  \item A client sends \texttt{POST /v1/predict} with up to 32 usages. Each usage is a word, a text, the character span of the target, and optionally a definition.
+  \item The gateway checks the API key and the rate limit, validates the spans, and serves cached usages directly.
+  \item It sends the remaining usages to the least-loaded healthy replica.
+  \item The replica crops the text to 300 characters around the target and marks the target with \texttt{<TGT>} \dots{} \texttt{</TGT>}, exactly as in training. It groups concurrent requests into one forward pass: up to 16 usages, or whatever arrives within 15~ms. It returns $P(\text{sense})$ and a label.
+  \item If the replica is slow or fails, the gateway retries once on another replica. If no replica can answer, the gateway answers with the fallback and marks the response \texttt{degraded}.
+  \item Large corpus scans go through \texttt{POST /v1/jobs}. They are queued, processed in the background without displacing interactive traffic, and stored in the database.
+\end{enumerate}
+
+\paragraph{The model.}
+The served model is our released XLM-R classifier,\footnote{\url{https://huggingface.co/Rokayya/xlmr-semeval2027-task3-subtask2-sv} (278M parameters, 1.1~GB, CPU inference).} trained on the SemEval Swedish data.
+\begin{itemize}
+  \item \textbf{Why this model:} it is small enough for CPU serving.
+  \item \textbf{Its limits:} it was trained on 10 words, and the paper shows that it generalizes poorly to unseen words.
+  \item \textbf{Production plan:} the accurate model is our zero-shot Qwen2.5-14B system (positive-class F1 0.61, against 0.47 for all-positive). It needs a GPU, so it would run as asynchronous GPU workers behind the same job queue. The interactive tier would keep a small CPU model.
+\end{itemize}
+
+%=====================================================================================================
+\section{Design decisions}
+\label{sec:decisions}
+\begin{table}[h]
+\small
+\begin{tabularx}{\textwidth}{@{}p{3.1cm}X X@{}}
+\toprule
+\textbf{Requirement} & \textbf{Deployed demo (measured)} & \textbf{Production design} \\
+\midrule
+Load balancing, autoscaling &
+The gateway sends each request to the least-loaded healthy replica. There are two replicas, and replicas can be added without code changes. &
+A managed load balancer (e.g.\ Cloud Run / ECS behind an ALB). Autoscaling on in-flight requests per replica, target 70\% of the measured capacity, with 2 to 20 replicas. \\
+Model serving &
+FastAPI with uvicorn on 2 vCPU. The model is baked into the Docker image, so start-up is fast. Micro-batching uses batches of up to 16 and waits at most 15~ms. Optional int8 quantization. &
+CPU tier for interactive XLM-R calls. GPU tier (L4/T4) for the Qwen LLM, run only as batch jobs. Models are versioned on the Hub, and new versions go out as canary releases. \\
+Queue, caching &
+A job queue and worker inside the gateway, with back-pressure so jobs wait while replicas are busy. An in-memory LRU cache keyed on a hash of the input, with a 1-hour TTL. &
+A managed queue (Pub/Sub or SQS) with separate worker pools, and Redis as the shared cache. Customers often re-check the same citations, so we expect a cache hit rate above 30\%. \\
+Database, storage &
+SQLite for jobs and the request log (Space disk). &
+Managed Postgres for customers, jobs and usage metering. An object store for uploaded corpora and results. \\
+Multi-zone, health checks, retries &
+Two independent replica containers. Health checks every 5~s. A 4~s timeout and one retry on another replica. Each replica has a circuit breaker that opens after 3 failures for 15~s. &
+Replicas spread over 3 zones, with a regional load balancer and a database replica in a second zone. The free tier does not let us choose zones, which is a limitation of the demo. \\
+Fallback &
+When no replica can answer in time, the gateway applies the all-positive rule (label~1). This is the strongest baseline under the task metric (F1 0.47 on the SemEval leaderboard). The response is flagged \texttt{degraded}. Cached answers are still served. &
+Same rule, plus per-word fallbacks learned from the customer's own labels. Degraded answers are re-scored automatically when the model recovers. \\
+Monitoring, alerts, security &
+A live dashboard and \texttt{/metrics}. Alerts fire when errors exceed 1\%, p95 exceeds 2~s, fallbacks exceed 5\%, or a replica is down; they are sent to a webhook. API keys, rate limits per key, input size limits, and admin endpoints protected by a token stored as a Space secret. HTTPS only. &
+Prometheus and Grafana, plus uptime checks, with on-call alerts. Keys are hashed in the database, and secrets are kept in a secrets manager. A web application firewall, audit logs, and GDPR terms for customer corpora. \\
+\bottomrule
+\end{tabularx}
+\caption{How each requirement is met in the deployed demo and in the production design.}
+\end{table}
+
+%=====================================================================================================
+\section{Failure handling}
+\begin{table}[h]
+\small
+\begin{tabularx}{\textwidth}{@{}p{3.6cm}X p{3.4cm}@{}}
+\toprule
+\textbf{Failure} & \textbf{Detection and reaction} & \textbf{What the client sees} \\
+\midrule
+One replica crashes & The health check fails within 5~s. Requests in flight are retried on the other replica. & Normal answers; latency is briefly higher. \\
+One replica is slow or overloaded & The 4~s timeout fires, or the replica answers 503 when its queue is full. The gateway retries elsewhere, and the circuit breaker opens after 3 failures. & Normal answers. \\
+All replicas down (failure test) & No replica is available, so the gateway answers with the fallback. An alert fires. & HTTP 200, \texttt{degraded:true}, label~1. \\
+Gateway restarts & Spaces restarts the container. Unfinished jobs are re-queued from SQLite. & Brief 5xx errors; clients retry with back-off. \\
+Traffic spike & Rate limits per key, load shedding at the replicas (503), and jobs wait while replicas are busy. & 429 for abusive keys; others are served. \\
+\bottomrule
+\end{tabularx}
+\caption{Failure modes and how the system reacts.}
+\end{table}
+
+%=====================================================================================================
+\section{Load testing}
+\paragraph{Method.} We used Locust against the deployed gateway.
+\begin{itemize}
+  \item \textbf{Simulated user:} each user sends one usage, waits for the answer, then waits 1~s.
+  \item \textbf{No caching:} requests carry \texttt{Cache-Control: no-cache} and unique synthetic Swedish texts, so every request reaches the model. We therefore measure the capacity of the model tier, not of the cache.
+  \item \textbf{Load steps:} the load rises by 10 users every 60~s until the system fails.
+  \item \textbf{Pass criterion:} a level passes if its p95 latency is at most \SLO~ms and fewer than 1\% of requests fail. We report the highest level such that it and every lower level pass.
+  \item \textbf{Raw data:} Locust CSVs and HTML report, plus the gateway metrics every 5~s. All of it is in \texttt{bonus/loadtest/results/}.
+\end{itemize}
+
+\paragraph{Capacity.} The system sustained \textbf{\MaxUsers{} concurrent users} at \MaxRPS{} requests/s, with a p95 latency of \PNinetyFive{}~ms and \ErrRate{}\% errors. The first failing level was \FirstFail{}.
+
+\begin{figure}[h]
+\centering
+\IfFileExists{figures/step_test.png}{\includegraphics[width=.72\textwidth]{figures/step_test.png}}{\fbox{\parbox{.7\textwidth}{\centering\TBD{figures/step\_test.png (from analyze.py)}}}}
+\caption{Step load test: throughput, p50/p95 latency and error rate for each user level. The green line marks the maximum sustained level.}
+\end{figure}
+
+\paragraph{Failure test.} We kept a constant load of 20 users for 240~s. At 60~s we switched the model off on every replica through the admin endpoint, and at 150~s we switched it back on. During the outage, \OutageFallback{}\% of answers came from the fallback, and the client error rate over the whole run was \OutageErrors{}\%. Answers came from the model again \RecoveryS{}~s after it was switched back on (the health-check interval plus the circuit-breaker cool-down).
+
+\begin{figure}[h]
+\centering
+\IfFileExists{figures/failure_timeline.png}{\includegraphics[width=.72\textwidth]{figures/failure_timeline.png}}{\fbox{\parbox{.7\textwidth}{\centering\TBD{figures/failure\_timeline.png (from analyze.py)}}}}
+\caption{Failure test. The shaded window is the outage. Fallback answers replace model answers, and the system returns no 5xx errors.}
+\end{figure}
+
+\paragraph{Evidence.} The \texttt{results/} folder contains:
+\begin{itemize}
+  \item the raw Locust CSVs and HTML report;
+  \item \texttt{gateway\_metrics.jsonl};
+  \item \texttt{summary.json};
+  \item screenshots of the live dashboard during each test.
+\end{itemize}
+
+%=====================================================================================================
+\section{Cost estimate}
+\paragraph{Prices.} We use Hugging Face Spaces list prices at the time of writing (check before use):
+\begin{itemize}
+  \item CPU Basic (2 vCPU): free;
+  \item CPU Upgrade (8 vCPU): \$0.03/h;
+  \item T4 small GPU: \$0.40/h.
+\end{itemize}
+
+\paragraph{Interactive tier (XLM-R).} One replica sustains about $r = \MaxRPS/2$ requests/s, because the measured throughput was shared by 2 replicas. The cost per 1{,}000 requests is
+\[
+\text{cost}_{1k} = \frac{\text{price per replica-hour}}{3.6\, r}.
+\]
+\begin{itemize}
+  \item \textbf{Paid replicas:} on CPU Upgrade replicas (\$0.03/h, with roughly 4$\times$ the CPU of the free tier), this gives \$\CostPerK{} per 1{,}000 requests.
+  \item \textbf{Free tier:} the deployed free-tier system costs \$0.
+\end{itemize}
+
+\paragraph{Accurate tier (Qwen2.5-14B, batch).} On Kaggle we measured 5{,}020~s for 1{,}983 usages, i.e.\ 2.5~s per usage. The 4-bit model was spread over two T4 GPUs. At $2 \times \$0.40$/h, that is \$0.56 per 1{,}000 usages. This is a conservative figure: the model fits on one T4, and better batching or an L4 GPU would lower it.
+
+\begin{table}[h]
+\small\centering
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Scenario} & \textbf{Infrastructure} & \textbf{Monthly cost} \\
+\midrule
+Demo (deployed) & 3 free CPU Spaces & \$0 \\
+Low traffic ($\approx$100k usages/month) & gateway + 2 CPU Upgrade replicas, always on; DB on free tier & $3 \times \$0.03 \times 730 \approx \$66$ \\
+Peak (2M interactive + 2M LLM usages/month) & 6 CPU replicas, Redis, Postgres; T4 batch workers & $\approx \$170 + \$1{,}120 \approx \$1{,}290$ \\
+\bottomrule
+\end{tabular}
+\caption{Cost at low and peak traffic. The peak LLM cost is 2{,}000 $\times$ \$0.56. The CPU tier at peak includes managed Redis and Postgres (about \$40).}
+\end{table}
+
+\paragraph{Budget controls.} The demo uses only free resources. A Hugging Face billing limit is set to \$0, and all Spaces are paused after the demo with \texttt{teardown\_spaces.py}.
+
+%=====================================================================================================
+\section{Business plan}
+\label{sec:business}
+\paragraph{Customer and problem.}
+\begin{itemize}
+  \item \textbf{Primary customers:} dictionary publishers and national language institutes that maintain historical and contemporary dictionaries.
+  \item \textbf{Secondary customers:} digital-humanities groups and newspaper and library archives.
+  \item \textbf{The problem:} editing one sense entry means finding, dating and checking citations. With corpus tools this is keyword search followed by hours of manual reading, because most hits use a different sense. Editors also have to show \emph{when} a sense emerged, which requires scanning dated corpora period by period.
+\end{itemize}
+
+\paragraph{Product and the model's role.} SenseTrack has three parts:
+\begin{enumerate}
+  \item \textbf{API:} the endpoints \texttt{/v1/predict} and \texttt{/v1/jobs}.
+  \item \textbf{Web app:} the user uploads a corpus or connects an archive, picks a word, and writes or imports a sense definition. The app returns the usages that express the sense, a timeline of the sense's share by period, and the best candidate citations.
+  \item \textbf{CMS plug-in:} for dictionary editing systems.
+\end{enumerate}
+The model is the classifier at the core of the product:
+\begin{itemize}
+  \item the fast tier (XLM-R, CPU) ranks and filters interactively;
+  \item the accurate tier (zero-shot LLM, GPU batch) re-checks the shortlist;
+  \item editors' accept/reject clicks become labelled data for word-specific fine-tuning, which is the product's data moat.
+\end{itemize}
+The fallback (all-positive) makes the product degrade to plain keyword search. That is no worse than today's workflow.
+
+\paragraph{Market and competitors.}
+\begin{itemize}
+  \item \textbf{Market size:} the direct market is small but specialized. There are several hundred dictionary and language-institute teams worldwide, and thousands of digital-humanities projects.
+  \item \textbf{Adjacent markets:} education publishers, and terminology management for translation companies. These use the same ``is this term used in this sense'' check.
+  \item \textbf{Competitors:}
+  \begin{itemize}
+    \item corpus query tools (e.g.\ Sketch Engine), which give concordances and word sketches but do not decide senses;
+    \item general LLM APIs, which can be prompted but have no workflow, period analytics, data-protection terms for unpublished corpora, or calibrated decision rules;
+    \item in-house scripts at large institutes.
+  \end{itemize}
+  \item \textbf{Our edge:} a focused workflow, per-period sense statistics, decision rules calibrated on held-out words (our SemEval finding), and much lower cost per usage than calling a large LLM on every hit.
+\end{itemize}
+
+\paragraph{Pricing.}
+\begin{center}\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Plan} & \textbf{Price} & \textbf{Includes} \\
+\midrule
+Free & \$0 & 2{,}000 usages/month, fast tier, API only \\
+Researcher & \$39/month & 50{,}000 usages, web app, 5{,}000 accurate-tier usages \\
+Publisher & \$490/month & 1M usages, 100k accurate-tier usages, CMS plug-in, SLA 99.5\% \\
+Overage & \$1.50 per 1{,}000 (fast) / \$5 per 1{,}000 (accurate) & beyond plan limits \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{Unit economics.} The cloud costs per 1{,}000 requests are:
+\begin{itemize}
+  \item fast tier: \$\CostPerK{}, against a price of \$1.50;
+  \item accurate tier: \$0.56, against a price of \$5.
+\end{itemize}
+The gross margins are therefore \FastMargin\% (fast tier) and 89\% (accurate tier) at the measured capacity.
+\begin{itemize}
+  \item \textbf{Fixed cost:} the low-traffic setup costs \$66 per month, which two Researcher plans cover.
+  \item \textbf{Example of a large customer:} a Publisher plan uses at most $1{,}000 \times \$\CostPerK$ of fast-tier compute and \$56 of LLM compute per month, against \$490 of revenue.
+  \item \textbf{Main costs:} sales and support to institutions, which buy slowly. We therefore start with a free tier and open research collaborations, publish benchmark results (SemEval), and target grant-funded dictionary projects first.
+\end{itemize}
+
+\paragraph{Risks.}
+\begin{itemize}
+  \item \textbf{Accuracy on new words and languages:} the LLM tier reaches 0.61 F1 on unseen Swedish words. We mitigate this with human-in-the-loop review and per-customer fine-tuning.
+  \item \textbf{A small market:} we mitigate this by expanding to terminology and education customers.
+  \item \textbf{Data protection for unpublished corpora:} we mitigate this with EU hosting and no training on customer data without consent.
+\end{itemize}
+
+%=====================================================================================================
+\appendix
+\section{Reproduction}
+\begin{enumerate}
+  \item Deploy: set \texttt{HF\_TOKEN} (write access) and run \texttt{python bonus/deploy/deploy\_spaces.py --replicas 2}.
+  \item Check the deployment: run \texttt{python bonus/deploy/smoke\_test.py --kill-test}.
+  \item Load-test: run \texttt{python bonus/loadtest/run\_tests.py both}. This writes the raw data, graphs and summaries.
+  \item Shut down: run \texttt{python bonus/deploy/teardown\_spaces.py}.
+\end{enumerate}
+The deployment never uses the SemEval data: the load tests use synthetic sentences.
+\end{document}

@@ -36,3 +36,6 @@ venv/
 
 # LLM improvement notebook outputs
 improvement_outputs/
+
+# bonus: deployment secrets (never commit)
+bonus/deploy/secrets.local.json

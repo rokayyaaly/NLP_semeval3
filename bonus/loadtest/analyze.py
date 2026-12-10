@@ -1,0 +1,110 @@
+"""Turn raw load-test data into the tables and graphs for the design document.
+
+    python bonus/loadtest/analyze.py bonus/loadtest/results/<folder>
+
+Step test   -> step_summary.csv (one row per user level), step_test.png, summary.json with the maximum number of
+               concurrent users sustained at p95 <= SLO_P95_MS and < 1% errors (all lower steps must also pass).
+Failure test -> failure_timeline.png, summary.json (fallback and error rates before / during / after the outage).
+"""
+import json, os, sys
+from pathlib import Path
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import pandas as pd
+
+SLO_P95_MS = float(os.getenv("SLO_P95_MS", "2000"))
+WARMUP_S = 15   # ignore the first seconds of every step while users ramp up
+
+
+def load_history(folder):
+    h = pd.read_csv(folder / "locust_stats_history.csv")
+    h = h[h["Name"] == "Aggregated"].copy()
+    for c in h.columns:
+        if c not in ("Type", "Name"):
+            h[c] = pd.to_numeric(h[c], errors="coerce")
+    h["t"] = h["Timestamp"] - h["Timestamp"].min()
+    return h
+
+
+def step_test(folder, h):
+    rows = []
+    for users, g in h[h["User Count"] > 0].groupby("User Count"):
+        g = g[g["t"] >= g["t"].min() + WARMUP_S]
+        if len(g) < 3:
+            continue
+        req = g["Total Request Count"].iloc[-1] - g["Total Request Count"].iloc[0]
+        fail = g["Total Failure Count"].iloc[-1] - g["Total Failure Count"].iloc[0]
+        rows.append({"users": int(users), "seconds": round(g["t"].iloc[-1] - g["t"].iloc[0]), "requests": int(req),
+                     "rps": round(req / max(1, g["t"].iloc[-1] - g["t"].iloc[0]), 2),
+                     "p50_ms": round(g["50%"].median()), "p95_ms": round(g["95%"].median()), "p99_ms": round(g["99%"].median()),
+                     "error_rate": round(fail / req, 4) if req else 0.0})
+    s = pd.DataFrame(rows).sort_values("users")
+    s["passes"] = (s.p95_ms <= SLO_P95_MS) & (s.error_rate < 0.01)
+    max_users = 0
+    for _, r in s.iterrows():
+        if not r.passes:
+            break
+        max_users = int(r.users)
+    s.to_csv(folder / "step_summary.csv", index=False)
+    best = s[s.users == max_users].iloc[0].to_dict() if max_users else {}
+    summary = {"test": "step", "slo_p95_ms": SLO_P95_MS, "max_error_rate": 0.01, "max_concurrent_users": max_users,
+               "at_that_level": best, "first_failing_level": s[~s.passes].iloc[0].to_dict() if (~s.passes).any() else None}
+    fig, ax = plt.subplots(3, 1, figsize=(8, 8.5), sharex=True)
+    ax[0].plot(s.users, s.rps, "o-", color="#3b5bdb"); ax[0].set_ylabel("throughput (req/s)")
+    ax[1].plot(s.users, s.p95_ms, "o-", color="#e8590c", label="p95"); ax[1].plot(s.users, s.p50_ms, "o--", color="#adb5bd", label="p50")
+    ax[1].axhline(SLO_P95_MS, color="k", lw=1, ls=":", label=f"SLO {SLO_P95_MS:.0f} ms"); ax[1].set_ylabel("latency (ms)"); ax[1].legend()
+    ax[2].plot(s.users, 100 * s.error_rate, "o-", color="#c92a2a"); ax[2].axhline(1, color="k", lw=1, ls=":")
+    ax[2].set_ylabel("errors (%)"); ax[2].set_xlabel("concurrent users (1 request per user per second + response time)")
+    for a in ax:
+        a.grid(alpha=.3)
+        if max_users:
+            a.axvline(max_users, color="#2b8a3e", lw=1.5, alpha=.7)
+    ax[0].set_title(f"Step load test: max {max_users} concurrent users at p95 <= {SLO_P95_MS:.0f} ms and < 1% errors")
+    fig.tight_layout(); fig.savefig(folder / "step_test.png", dpi=160)
+    return summary
+
+
+def failure_test(folder, h):
+    ev = json.loads((folder / "events.json").read_text())
+    off = next(e["t"] for e in ev if e["event"] == "model OFF")
+    on = next(e["t"] for e in ev if e["event"] == "model ON")
+    t0 = next(e["start_epoch"] for e in ev if e["event"] == "end")
+    gm = [json.loads(l) for l in open(folder / "gateway_metrics.jsonl", encoding="utf-8")]
+    g = pd.DataFrame([{"t": m["ts"] - t0, "fallback_rate": m["window_10s"]["fallback_rate"], "error_rate": m["window_10s"]["error_rate"],
+                       "p95_ms": m["window_10s"]["p95_ms"], "rps": m["window_10s"]["rps"],
+                       "healthy": sum(r["healthy"] and not r["circuit_open"] for r in m["replicas"])} for m in gm if "window_10s" in m])
+    g.to_csv(folder / "gateway_timeline.csv", index=False)
+    h = h.copy(); h["t"] = h["Timestamp"] - t0
+    phase = lambda t: "before" if t < off else ("outage" if t < on else "after")
+    g["phase"] = g.t.map(phase)
+    req = h["Total Request Count"].iloc[-1]; fail = h["Total Failure Count"].iloc[-1]
+    summary = {"test": "failure", "model_off_at_s": off, "model_on_at_s": on, "client_requests": int(req), "client_failures": int(fail),
+               "client_error_rate": round(fail / req, 4) if req else None,
+               "by_phase": g.groupby("phase")[["fallback_rate", "error_rate", "p95_ms", "rps"]].mean().round(4).to_dict("index")}
+    fig, ax = plt.subplots(3, 1, figsize=(8, 7.5), sharex=True)
+    ax[0].plot(h.t, h["Requests/s"], color="#3b5bdb", label="requests/s"); ax[0].plot(h.t, h["Failures/s"], color="#c92a2a", label="failures/s")
+    ax[0].set_ylabel("client req/s"); ax[0].legend()
+    ax[1].plot(g.t, 100 * g.fallback_rate, color="#c92a2a", label="fallback answers"); ax[1].plot(g.t, 100 * g.error_rate, color="k", label="5xx errors")
+    ax[1].set_ylabel("% of requests (10 s)"); ax[1].legend()
+    ax[2].plot(h.t, h["95%"], color="#e8590c", label="p95 (client)"); ax[2].plot(g.t, g.healthy, color="#2b8a3e", label="healthy replicas")
+    ax[2].set_ylabel("p95 ms / replicas"); ax[2].set_yscale("symlog"); ax[2].legend(); ax[2].set_xlabel("seconds since start")
+    for a in ax:
+        a.axvspan(off, on, color="#ffe3e3", alpha=.6); a.grid(alpha=.3)
+    ax[0].set_title("Failure test: model off on all replicas (shaded) -> fallback answers")
+    fig.tight_layout(); fig.savefig(folder / "failure_timeline.png", dpi=160)
+    return summary
+
+
+def main(folder):
+    folder = Path(folder)
+    h = load_history(folder)
+    ev = json.loads((folder / "events.json").read_text())
+    summary = failure_test(folder, h) if any(e["event"] == "model OFF" for e in ev) else step_test(folder, h)
+    (folder / "summary.json").write_text(json.dumps(summary, indent=2, default=str))
+    print(json.dumps(summary, indent=2, default=str))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])
