@@ -9,6 +9,7 @@ Dalala (Arabic for "semantic meaning") is a hypothetical startup. Its live servi
 
 | Component | URL | Region |
 |---|---|---|
+| **Demo dashboard** (live status, predictions, browser-generated traffic, recorded results) | https://sensetrack-dashboard.vercel.app | Frankfurt (fra1) |
 | API gateway (status page, `/docs`, `/v1/predict`) | https://sensetrack-gateway.vercel.app | Frankfurt (fra1) |
 | Model service A | https://sensetrack-model-fra.vercel.app | Frankfurt (fra1) |
 | Model service B | https://sensetrack-model-iad.vercel.app | Washington DC (iad1) |
@@ -44,6 +45,7 @@ python bonus/vercel/train_small_model.py data           # optional: model.json i
 python bonus/vercel/deploy_vercel.py deploy             # 3 projects; writes vercel/secrets.local.json (git-ignored)
 python bonus/loadtest/run_tests.py step                 # step load test until failure (STEP_USERS, STEP_SECONDS, MAX_USERS)
 python bonus/loadtest/run_tests.py failure              # model switched off on both deployments mid-run
+python bonus/vercel/deploy_vercel.py dashboard          # public demo dashboard (read-only: no model switch)
 python bonus/vercel/deploy_vercel.py teardown           # delete everything after the demo
 ```
 

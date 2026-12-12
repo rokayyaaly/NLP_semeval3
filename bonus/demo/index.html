@@ -287,8 +287,54 @@ $('btnAgain').onclick = () => predict({});
 $('btnNoKey').onclick = () => predict({ nokey: true });
 
 /* ---------------- traffic + switch ---------------- */
-$('btnStart').onclick = () => api('/api/traffic/start', { users: 20 });
-$('btnStop').onclick = () => api('/api/traffic/stop', {});
+/* Public (hosted) mode: no server-side traffic generator and no model switch. The visitor's browser generates a
+   small, capped load itself and the chart is computed here, in the same shape the local server returns. */
+let PUBLIC = false, EXAMPLES = [];
+const PUB = { users: 10, maxSeconds: 120, events: [], marks: [], running: false, stopAt: 0 };
+async function pubWorker() {
+  while (PUB.running && Date.now() / 1000 < PUB.stopAt) {
+    const e = EXAMPLES[Math.floor(Math.random() * EXAMPLES.length)] || { word: 'motiv', text: 'Konstnären valde ett ovanligt motiv för sin nya tavla.' };
+    const t0 = performance.now();
+    let src = 'error';
+    try {
+      const r = await api('/api/predict', { word: e.word, text: `(${Math.floor(Math.random() * 1e9)}) ${e.text}`, nocache: true });
+      if (r.http === 200) src = r.response.results[0].source;
+    } catch (err) {}
+    PUB.events.push([Date.now() / 1000, src, performance.now() - t0]);
+    await new Promise(res => setTimeout(res, 1000));
+  }
+  if (PUB.running && Date.now() / 1000 >= PUB.stopAt) pubStop('traffic stop (2-minute cap)');
+}
+function pubStart() {
+  if (PUB.running) return;
+  PUB.running = true; PUB.stopAt = Date.now() / 1000 + PUB.maxSeconds;
+  PUB.marks.push({ t: Date.now() / 1000, label: `traffic start (${PUB.users} users)` });
+  for (let i = 0; i < PUB.users; i++) setTimeout(pubWorker, i * 100);
+}
+function pubStop(label = 'traffic stop') {
+  if (!PUB.running) return;
+  PUB.running = false; PUB.marks.push({ t: Date.now() / 1000, label });
+}
+function localTraffic() {
+  const now = Date.now() / 1000, tEnd = Math.floor(now) - 1, t0 = tEnd - 119;
+  const b = {};
+  for (let t = t0; t <= tEnd; t++) b[t] = { t, model: 0, cache: 0, fallback: 0, error: 0, lat: [] };
+  PUB.events = PUB.events.filter(e => e[0] >= now - 600);
+  for (const [t, src, ms] of PUB.events) {
+    const k = Math.floor(t); if (!b[k]) continue;
+    b[k][['model', 'cache', 'fallback'].includes(src) ? src : 'error'] += 1; b[k].lat.push(ms);
+  }
+  const series = Object.values(b).map(d => { const l = d.lat; delete d.lat; d.mean_ms = l.length ? l.reduce((a, c) => a + c, 0) / l.length : null; return d; });
+  const last = PUB.events.filter(e => e[0] >= now - 10), n = last.length, lats = last.map(e => e[2]).sort((a, c) => a - c);
+  return {
+    series, running: PUB.running, users: PUB.running ? PUB.users : 0, marks: PUB.marks.filter(m => m.t >= t0), switch: { state: 'idle' },
+    kpi: { rps: Math.round(n) / 10, model_share: n ? last.filter(e => e[1] === 'model').length / n : null,
+           fallback_share: n ? last.filter(e => e[1] === 'fallback').length / n : null, p95_ms: n ? Math.round(lats[Math.floor(0.95 * (n - 1))]) : null },
+    totals: { requests: PUB.events.length, errors: PUB.events.filter(e => e[1] === 'error').length },
+  };
+}
+$('btnStart').onclick = () => PUBLIC ? pubStart() : api('/api/traffic/start', { users: 20 });
+$('btnStop').onclick = () => PUBLIC ? pubStop() : api('/api/traffic/stop', {});
 $('btnOff').onclick = () => api('/api/model/off', {});
 $('btnOn').onclick = () => api('/api/model/on', {});
 
@@ -387,7 +433,7 @@ function drawLatency(data) {
 let seenMarks = 0;
 async function pollTraffic() {
   try {
-    const d = await api('/api/traffic');
+    const d = PUBLIC ? localTraffic() : await api('/api/traffic');
     const k = d.kpi;
     $('kRps').innerHTML = k.rps ? `${k.rps}<span class="unit">req/s</span>` : '–';
     $('kModel').innerHTML = k.model_share == null ? '–' : `${Math.round(100 * k.model_share)}<span class="unit">%</span>`;
@@ -399,7 +445,7 @@ async function pollTraffic() {
     drawStack(d.series, d.marks); drawLatency(d.series);
     const sw = d.switch, busy = sw.state.startsWith('switching');
     $('btnOff').disabled = busy; $('btnOn').disabled = busy;
-    $('switchState').innerHTML = busy ? `<span class="spin"></span>Redeploying both model services (${sw.target === 'off' ? 'MODEL_ENABLED=0' : 'MODEL_ENABLED=1'}) … about 30 s`
+    if (!PUBLIC) $('switchState').innerHTML = busy ? `<span class="spin"></span>Redeploying both model services (${sw.target === 'off' ? 'MODEL_ENABLED=0' : 'MODEL_ENABLED=1'}) … about 30 s`
       : sw.state === 'off' ? status(false, 'Model switched OFF') : sw.state === 'on' ? status(true, 'Model switched ON')
       : sw.state === 'error' ? `<span class="err">${esc(sw.log)}</span>` : '';
     const fb = k.fallback_share || 0, b = $('banner');
@@ -446,6 +492,13 @@ api('/api/config').then(c => {
   $('examples').innerHTML = c.examples.map((e, i) => `<span class="chip" data-i="${i}">${esc(e.word)} · ${esc(e.text.slice(0, 34))}…</span>`).join('');
   document.querySelectorAll('.chip').forEach(ch => ch.onclick = () => { const e = c.examples[+ch.dataset.i]; $('word').value = e.word; $('text').value = e.text; });
   if (!c.token) { $('btnOff').title = $('btnOn').title = 'Start server.py with VERCEL_TOKEN set'; }
+  EXAMPLES = c.examples;
+  if (c.mode === 'public') {
+    PUBLIC = true;
+    $('btnOff').style.display = $('btnOn').style.display = 'none'; document.querySelector('.sep').style.display = 'none';
+    $('btnStart').textContent = `▶ Start traffic (${PUB.users} users, 2 min)`;
+    $('switchState').innerHTML = 'The model OFF/ON switch is operator-only (it redeploys the models). The recorded failure test is below.';
+  }
 });
 pollHealth(); setInterval(pollHealth, 4000);
 pollTraffic(); setInterval(pollTraffic, 1000);

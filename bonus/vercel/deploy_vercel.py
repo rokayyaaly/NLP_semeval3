@@ -4,7 +4,8 @@
     python bonus/vercel/deploy_vercel.py deploy              # build + deploy everything, write secrets.local.json
     python bonus/vercel/deploy_vercel.py model --off         # failure test: redeploy both models with MODEL_ENABLED=0
     python bonus/vercel/deploy_vercel.py model --on
-    python bonus/vercel/deploy_vercel.py teardown            # delete the three projects after the demo
+    python bonus/vercel/deploy_vercel.py dashboard           # public demo dashboard (read-only, no model switch)
+    python bonus/vercel/deploy_vercel.py teardown            # delete all projects after the demo
 
 The token is read from the environment only. secrets.local.json (URLs, API keys) is git-ignored.
 """
@@ -19,6 +20,7 @@ SECRETS = HERE / "secrets.local.json"
 TOKEN = os.environ.get("VERCEL_TOKEN", "")
 MODELS = [("sensetrack-model-fra", "fra1", "model-fra"), ("sensetrack-model-iad", "iad1", "model-iad")]
 GATEWAY = ("sensetrack-gateway", "fra1")
+DASHBOARD = ("sensetrack-dashboard", "fra1")
 NPX = "npx.cmd" if os.name == "nt" else "npx"
 
 
@@ -80,6 +82,33 @@ def deploy_models(enabled):
         return list(ex.map(lambda m: deploy_one(HERE / "model", m[0], m[1], {"MODEL_ENABLED": "1" if enabled else "0", "REPLICA_NAME": m[2]}), MODELS))
 
 
+def build_dashboard():
+    """Stage the public dashboard: the page from bonus/demo, plus the recorded results and graphs (bundled, read-only)."""
+    import csv
+    src = BUILD / "_dashboard_src"
+    shutil.rmtree(src, ignore_errors=True)
+    shutil.copytree(HERE / "dashboard", src, ignore=shutil.ignore_patterns("__pycache__", ".vercel", "_static"))
+    static = src / "api" / "_static"
+    static.mkdir(parents=True)
+    shutil.copy(HERE.parent / "demo" / "index.html", static / "index.html")
+    res_dir = HERE.parent / "loadtest" / "results"
+    out = {"step": None, "failure": None, "images": []}
+    steps = sorted(res_dir.glob("step_*/step_summary.csv"))
+    if steps:
+        best = max(steps, key=lambda p: len(p.read_text().splitlines()))
+        with best.open() as f:
+            out["step"] = {"run": best.parent.name, "rows": list(csv.DictReader(f)),
+                           "summary": json.loads((best.parent / "summary.json").read_text())}
+    fails = sorted(res_dir.glob("failure_*/summary.json"))
+    if fails:
+        out["failure"] = {"run": fails[-1].parent.name, "summary": json.loads(fails[-1].read_text())}
+    for p in sorted(res_dir.glob("*/*.png")):
+        shutil.copy(p, static / f"{p.parent.name}__{p.name}")
+        out["images"].append(f"/results/{p.parent.name}/{p.name}")
+    (static / "results.json").write_text(json.dumps(out), encoding="utf-8")
+    return src
+
+
 def main():
     if not TOKEN:
         sys.exit("Set VERCEL_TOKEN first.")
@@ -100,6 +129,15 @@ def main():
         on = "--on" in sys.argv
         deploy_models(on)
         print("models", "ENABLED" if on else "DISABLED")
+    elif cmd == "dashboard":
+        print("Deploying the public dashboard ...")
+        url = deploy_one(build_dashboard(), DASHBOARD[0], DASHBOARD[1], {
+            "GATEWAY_URL": sec["GATEWAY_URL"], "MODEL_URLS": ",".join(sec["MODEL_URLS"]), "API_KEY": sec["API_KEYS"][0]})
+        sec["DASHBOARD_URL"] = url
+        if DASHBOARD[0] not in sec.get("PROJECTS", []):
+            sec["PROJECTS"] = sec.get("PROJECTS", []) + [DASHBOARD[0]]
+        SECRETS.write_text(json.dumps(sec, indent=2))
+        print("\nDashboard:", url)
     elif cmd == "teardown":
         for p in sec.get("PROJECTS", []):
             try:
